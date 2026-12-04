@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Phase 1 smoke test: proves the extract -> build -> sideload pipeline works by
+  letting you flip through every original image and play every original sound.
+
+  LEFT/RIGHT  previous/next image
+  UP/DOWN     previous/next sound
+  OK          play sound
+  *           toggle backdrop (dark / white) to check transparency
+-->
+<component name="AssetBrowser" extends="Scene">
+  <script type="text/brightscript" uri="pkg:/components/AssetBrowser.brs" />
+  <children>
+    <Rectangle id="bg" width="1280" height="720" color="0x181E48FF" />
+
+    <!-- The original game ran at 640x480; at 1.5x that is this 960x720 frame -->
+    <Rectangle id="stage" translation="[160, 0]" width="960" height="720" color="0x2A3370FF" />
+
+    <Poster id="image" loadDisplayMode="scaleToFit" />
+
+    <Label id="title" translation="[20, 16]" width="1240" horizAlign="center"
+           color="0xFFFFFFFF" text="Elf Bowling - asset check">
+      <Font role="font" uri="font:MediumBoldSystemFontFile" size="30" />
+    </Label>
+    <Label id="imageInfo" translation="[20, 620]" width="1240" horizAlign="center" color="0xFFE680FF">
+      <Font role="font" uri="font:MediumSystemFontFile" size="26" />
+    </Label>
+    <Label id="soundInfo" translation="[20, 656]" width="1240" horizAlign="center" color="0x9CE0FFFF">
+      <Font role="font" uri="font:SmallSystemFontFile" size="22" />
+    </Label>
+    <Label id="help" translation="[20, 690]" width="1240" horizAlign="center" color="0xAAAAAAFF"
+           text="LEFT/RIGHT image   UP/DOWN sound   OK play   * backdrop">
+      <Font role="font" uri="font:SmallestSystemFontFile" size="18" />
+    </Label>
+
+    <SoundEffect id="sfx" />
+  </children>
+</component>

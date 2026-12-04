@@ -1,0 +1,25 @@
+# ---- Original game files: NEVER commit (copyright NStorm / NVision Design) ----
+*.exe
+*.EXE
+build/
+
+# Generated from your elfbowl.exe by tools/extract_assets.py
+roku/images/game/
+roku/sounds/
+roku/assets.json
+roku/images/icon_*.png
+roku/images/splash_*.png
+
+# Build output
+dist/
+*.zip
+
+# Local / editor
+.env
+.vscode/
+.idea/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+node_modules/

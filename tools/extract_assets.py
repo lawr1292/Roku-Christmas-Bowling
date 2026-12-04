@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""
+Extract the original Elf Bowling (1999, NStorm / NVision Design) assets from
+YOUR OWN copy of the game's .exe and convert them into Roku-friendly files.
+
+Nothing extracted by this script is meant to be committed: the output folders
+are listed in .gitignore. The repo only contains code.
+
+How the original stores its data
+--------------------------------
+The game is a Borland C++Builder app. Its art and sound live in three custom
+Win32 resources inside the .exe:
+
+  NVDPACKFILE / PACKEDFILE  magic "NVD Rules!"
+        header (16 bytes magic, u32 count, u32 data_start), then `count`
+        40-byte entries: name[24], u32 packed_size, u32 unpacked_size,
+        u32 offset, u32 reserved. Every entry is a zlib stream holding a
+        .bmp (8-bit palettized) or .wav file.
+        Name prefixes are flags for the game engine:
+          "#4" -> the game also builds a 1/4-size copy at runtime
+          "%"  -> (purpose not yet known; kept in assets.json)
+  NVDCASTFILE / CASTS       magic "The NStorm Cannon Rules!"  - sprite table
+  NVDPARMFILE / PARMS       magic "NV us, you strange little monkey!" - scene
+                            layout (positions of sprites per scene)
+
+CASTS and PARMS are copied out raw for now; later phases will parse them to
+place every sprite exactly where the original did.
+
+Usage
+-----
+    python tools/extract_assets.py path/to/elfbowl.exe
+
+Requires Python 3.8+ and Pillow (pip install -r requirements.txt).
+"""
+import argparse
+import io
+import json
+import os
+import re
+import struct
+import sys
+import wave
+import zlib
+
+try:
+    from PIL import Image
+except ImportError:  # pragma: no cover
+    sys.exit("Pillow is required:  pip install -r requirements.txt")
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_RAW_DIR = os.path.join(ROOT, "build", "extracted")
+DEFAULT_ROKU_DIR = os.path.join(ROOT, "roku")
+
+PACK_MAGIC = b"NVD Rules!"
+# Palette index 255 (pure white) is the original's transparent colour key.
+# Santa's beard and other "white" details use off-white indices, so this is safe.
+KEY_INDEX = 255
+TARGET_RATE = 44100  # Roku plays 16-bit PCM WAV; normalise everything to this
+
+
+# --------------------------------------------------------------------------
+# Minimal PE resource reader (avoids a pefile dependency)
+# --------------------------------------------------------------------------
+def read_pe_resources(exe):
+    """Return {(type_name, res_name): bytes} for named custom resources."""
+    if exe[:2] != b"MZ":
+        raise ValueError("not a Windows executable (missing MZ header)")
+    pe = struct.unpack_from("<I", exe, 0x3C)[0]
+    if exe[pe:pe + 4] != b"PE\0\0":
+        raise ValueError("not a PE executable")
+    nsect = struct.unpack_from("<H", exe, pe + 6)[0]
+    opt_size = struct.unpack_from("<H", exe, pe + 20)[0]
+    opt = pe + 24
+    magic = struct.unpack_from("<H", exe, opt)[0]
+    dd = opt + (96 if magic == 0x10B else 112)
+    rsrc_rva, _ = struct.unpack_from("<II", exe, dd + 2 * 8)
+    sections = []
+    for i in range(nsect):
+        s = opt + opt_size + i * 40
+        vsize, va, rsize, rptr = struct.unpack_from("<IIII", exe, s + 8)
+        sections.append((va, max(vsize, rsize), rptr))
+
+    def rva2off(rva):
+        for va, size, rptr in sections:
+            if va <= rva < va + size:
+                return rva - va + rptr
+        raise ValueError("RVA %#x not in any section" % rva)
+
+    base = rva2off(rsrc_rva)
+
+    def name_of(entry_name):
+        if entry_name & 0x80000000:
+            o = base + (entry_name & 0x7FFFFFFF)
+            n = struct.unpack_from("<H", exe, o)[0]
+            return exe[o + 2:o + 2 + n * 2].decode("utf-16-le")
+        return entry_name
+
+    def entries(dir_off):
+        named, ids = struct.unpack_from("<HH", exe, base + dir_off + 12)
+        for i in range(named + ids):
+            n, o = struct.unpack_from("<II", exe, base + dir_off + 16 + i * 8)
+            yield name_of(n), o
+
+    out = {}
+    for tname, toff in entries(0):
+        if not isinstance(tname, str) or not toff & 0x80000000:
+            continue
+        for rname, roff in entries(toff & 0x7FFFFFFF):
+            if not roff & 0x80000000:
+                continue
+            for _, loff in entries(roff & 0x7FFFFFFF):
+                drva, dsize = struct.unpack_from("<II", exe, base + loff)
+                o = rva2off(drva)
+                out[(tname, rname)] = exe[o:o + dsize]
+                break
+    return out
+
+
+# --------------------------------------------------------------------------
+# PACKEDFILE
+# --------------------------------------------------------------------------
+def unpack_files(pack):
+    if not pack.startswith(PACK_MAGIC):
+        raise ValueError("PACKEDFILE resource has unexpected magic")
+    count = struct.unpack_from("<I", pack, 16)[0]
+    files = []
+    for i in range(count):
+        o = 24 + i * 40
+        raw_name = pack[o:o + 24].split(b"\0")[0].decode("latin-1")
+        psize, usize, off, _ = struct.unpack_from("<IIII", pack, o + 24)
+        data = zlib.decompress(pack[off:off + psize])
+        if len(data) != usize:
+            raise ValueError("size mismatch for %s" % raw_name)
+        m = re.match(r"^(#4)?(%)?(.*)$", raw_name)
+        files.append({
+            "packed_name": raw_name,
+            "name": m.group(3),
+            "quarter_copy": bool(m.group(1)),
+            "percent_flag": bool(m.group(2)),
+            "data": data,
+        })
+    return files
+
+
+def safe_stem(name):
+    stem = os.path.splitext(name)[0]
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", stem).strip("_")
+
+
+# --------------------------------------------------------------------------
+# Conversions
+# --------------------------------------------------------------------------
+def bmp_to_png(data):
+    """8-bit BMP -> RGBA PNG. If the top-left pixel is the white key colour the
+    image is treated as a sprite and every key pixel becomes transparent."""
+    im = Image.open(io.BytesIO(data))
+    im.load()
+    keyed = im.mode == "P" and im.getpixel((0, 0)) == KEY_INDEX
+    if keyed:
+        im.info["transparency"] = KEY_INDEX
+        rgba = im.convert("RGBA")
+    else:
+        rgba = im.convert("RGBA")
+    buf = io.BytesIO()
+    rgba.save(buf, "PNG", optimize=True)
+    return buf.getvalue(), im.size, keyed
+
+
+def wav_to_pcm16(data, rate_out=TARGET_RATE):
+    """Any 8/16-bit mono/stereo PCM WAV -> 16-bit mono WAV at rate_out
+    (linear interpolation). Pure Python so it runs anywhere."""
+    w = wave.open(io.BytesIO(data))
+    ch, width, rate, n = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
+    frames = w.readframes(n)
+    if width == 1:
+        samples = [(b - 128) << 8 for b in frames]
+    elif width == 2:
+        samples = list(struct.unpack("<%dh" % (len(frames) // 2), frames))
+    else:
+        raise ValueError("unsupported sample width %d" % width)
+    if ch > 1:
+        samples = [sum(samples[i:i + ch]) // ch for i in range(0, len(samples), ch)]
+    if rate != rate_out and samples:
+        step = rate / rate_out
+        out_n = int(len(samples) * rate_out / rate)
+        last = len(samples) - 1
+        res = []
+        for i in range(out_n):
+            pos = i * step
+            j = int(pos)
+            f = pos - j
+            a = samples[j]
+            b = samples[j + 1] if j < last else a
+            res.append(int(a + (b - a) * f))
+        samples = res
+    buf = io.BytesIO()
+    o = wave.open(buf, "wb")
+    o.setnchannels(1)
+    o.setsampwidth(2)
+    o.setframerate(rate_out)
+    o.writeframes(struct.pack("<%dh" % len(samples), *samples))
+    o.close()
+    return buf.getvalue(), rate, width * 8
+
+
+def make_channel_art(logo_bmp, roku_dir):
+    """Home-screen icons and splash built from the original logo. The logo's
+    letter fills share the white key colour, so use it unkeyed on white."""
+    logo = Image.open(io.BytesIO(logo_bmp)).convert("RGBA")
+    bg = (255, 255, 255, 255)
+    specs = {
+        "icon_hd.png": (290, 218),
+        "icon_fhd.png": (540, 405),
+        "splash_hd.png": (1280, 720),
+        "splash_fhd.png": (1920, 1080),
+    }
+    for fname, (w, h) in specs.items():
+        canvas = Image.new("RGBA", (w, h), bg)
+        scale = min(w * 0.85 / logo.width, h * 0.6 / logo.height)
+        lw, lh = int(logo.width * scale), int(logo.height * scale)
+        l = logo.resize((lw, lh), Image.LANCZOS)
+        canvas.alpha_composite(l, ((w - lw) // 2, (h - lh) // 2))
+        canvas.convert("RGB").save(os.path.join(roku_dir, "images", fname))
+
+
+# --------------------------------------------------------------------------
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("exe", help="path to your elfbowl.exe")
+    ap.add_argument("--raw-dir", default=DEFAULT_RAW_DIR,
+                    help="where to put untouched originals (default build/extracted)")
+    ap.add_argument("--roku-dir", default=DEFAULT_ROKU_DIR,
+                    help="Roku app root to write converted assets into (default roku/)")
+    args = ap.parse_args(argv)
+
+    with open(args.exe, "rb") as fh:
+        exe = fh.read()
+    res = read_pe_resources(exe)
+    pack = res.get(("NVDPACKFILE", "PACKEDFILE"))
+    if pack is None:
+        sys.exit("This doesn't look like Elf Bowling 1: no NVDPACKFILE resource found.")
+
+    raw_dir = args.raw_dir
+    img_dir = os.path.join(args.roku_dir, "images", "game")
+    snd_dir = os.path.join(args.roku_dir, "sounds")
+    for d in (os.path.join(raw_dir, "files"), img_dir, snd_dir):
+        os.makedirs(d, exist_ok=True)
+
+    for (t, n), blob in res.items():
+        if t.startswith("NVD"):
+            with open(os.path.join(raw_dir, "%s.bin" % n), "wb") as fh:
+                fh.write(blob)
+
+    manifest = {"images": {}, "sounds": {}}
+    logo_bmp = None
+    for f in unpack_files(pack):
+        with open(os.path.join(raw_dir, "files", f["name"]), "wb") as fh:
+            fh.write(f["data"])
+        stem = safe_stem(f["name"])
+        ext = os.path.splitext(f["name"])[1].lower()
+        if ext == ".bmp":
+            png, size, keyed = bmp_to_png(f["data"])
+            with open(os.path.join(img_dir, stem + ".png"), "wb") as fh:
+                fh.write(png)
+            manifest["images"][stem] = {
+                "file": "pkg:/images/game/%s.png" % stem,
+                "original": f["name"], "w": size[0], "h": size[1],
+                "transparent": keyed, "quarter_copy": f["quarter_copy"],
+                "percent_flag": f["percent_flag"],
+            }
+            if stem == "BowlingLogo":
+                logo_bmp = f["data"]
+        elif ext == ".wav":
+            pcm, rate, bits = wav_to_pcm16(f["data"])
+            with open(os.path.join(snd_dir, stem + ".wav"), "wb") as fh:
+                fh.write(pcm)
+            manifest["sounds"][stem] = {
+                "file": "pkg:/sounds/%s.wav" % stem,
+                "original": f["name"], "orig_rate": rate, "orig_bits": bits,
+            }
+
+    with open(os.path.join(args.roku_dir, "assets.json"), "w") as fh:
+        json.dump(manifest, fh, indent=1, sort_keys=True)
+    with open(os.path.join(raw_dir, "assets.json"), "w") as fh:
+        json.dump(manifest, fh, indent=1, sort_keys=True)
+
+    if logo_bmp:
+        make_channel_art(logo_bmp, args.roku_dir)
+
+    print("Extracted %d images and %d sounds" % (len(manifest["images"]), len(manifest["sounds"])))
+    print("  originals  -> %s" % os.path.relpath(raw_dir, ROOT))
+    print("  roku assets -> %s, %s" % (os.path.relpath(img_dir, ROOT), os.path.relpath(snd_dir, ROOT)))
+
+
+if __name__ == "__main__":
+    main()
