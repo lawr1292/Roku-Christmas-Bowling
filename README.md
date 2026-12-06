@@ -32,8 +32,8 @@ Kept deliberately simple; no names, no new artwork.
 - **Standard rotation:** each player bowls a full frame, then the next player is up.
 - **One scorecard** in the original position. It shows the current player's scores, with a
   small swatch in their coat colour.
-- **Turn handover, with no extra screen:** the scorecard switches, Santa reappears in the
-  next coat colour, and an original "Ho Ho Ho" plays.
+- **Turn handover:** the scorecard switches and the next player's Santa appears. No extra
+  screen, sound or animation, to stay faithful to the original.
 - **Final standings screen:** ranked list of coat swatches and total scores.
 
 Scoring code tracks a list of players from phase 2 onward, so multiplayer is an addition,
