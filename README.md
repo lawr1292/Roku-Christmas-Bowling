@@ -107,8 +107,15 @@ The game is a Borland C++Builder program. Everything is embedded as custom Win32
 | `NVDPARMFILE/PARMS` | `NV us, you strange little monkey!` | sprite layout: name, centre x/y on the 640×480 screen, flags. Exported to `roku/layout.json` |
 
 Notes:
-- Palette index 255 (pure white) is the transparency key. Off-white detail such as Santa's
-  beard uses a different index, so keying it out is safe.
+- Palette index 255 (pure white) is the transparency key. Some details, such as the elves'
+  hat trim, use that same white, so the build only makes white that's connected to the
+  sprite's edge transparent. White that's fully enclosed stays white. Snowflakes are the
+  exception, because their gaps really are see-through.
+- Scenery and animation frames the original draws flipped are listed as `…RX` in CASTS.
+  The build pre-renders those flipped copies (`LeftSceneBottomRX.png` and so on), because the
+  Roku doesn't flip images given a negative scale.
+- The 640×480 game is scaled 1.35× into Roku's 90% "action safe" area, so TVs that crop
+  the edges (overscan) don't cut it off. To change this, edit `StageFit()` in `GameScene.brs`.
 - Name prefix `#4` means the engine also makes a ¼-size copy at runtime (140×260 elf
   frames → 35×65 for elves far down the lane). `…RX` cast entries are mirrored copies.
 - The game screen is split in two. The left half is the long view down the icy lane from

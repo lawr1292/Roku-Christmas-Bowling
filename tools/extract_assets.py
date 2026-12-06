@@ -49,7 +49,7 @@ import wave
 import zlib
 
 try:
-    from PIL import Image
+    from PIL import Image, ImageDraw, ImageOps
 except ImportError:  # pragma: no cover
     sys.exit("Pillow is required:  pip install -r requirements.txt")
 
@@ -59,8 +59,11 @@ DEFAULT_ROKU_DIR = os.path.join(ROOT, "roku")
 
 PACK_MAGIC = b"NVD Rules!"
 # Palette index 255 (pure white) is the original's transparent colour key.
-# Santa's beard and other "white" details use off-white indices, so this is safe.
+# Some details (elf hat trim, collars, score boxes) use that same white, so
+# only key-white CONNECTED TO THE IMAGE EDGE is made transparent; enclosed
+# white stays white. Images listed here have real see-through holes instead.
 KEY_INDEX = 255
+KEY_ALL_WHITE = {"SnowFlake1b", "SnowFlake2b", "SnowFlake3b"}
 TARGET_RATE = 44100  # Roku plays 16-bit PCM WAV; normalise everything to this
 
 
@@ -176,20 +179,49 @@ def safe_stem(name):
 # --------------------------------------------------------------------------
 # Conversions
 # --------------------------------------------------------------------------
-def bmp_to_png(data):
+def bmp_to_png(data, key_all=False, mirror=False):
     """8-bit BMP -> RGBA PNG. If the top-left pixel is the white key colour the
-    image is treated as a sprite and every key pixel becomes transparent."""
+    image is a sprite: key-white reachable from the edges becomes transparent
+    (or all key-white, with key_all). mirror=True makes the original's "RX"
+    left-right flipped copy."""
     im = Image.open(io.BytesIO(data))
     im.load()
     keyed = im.mode == "P" and im.getpixel((0, 0)) == KEY_INDEX
+    rgba = im.convert("RGBA")
     if keyed:
-        im.info["transparency"] = KEY_INDEX
-        rgba = im.convert("RGBA")
-    else:
-        rgba = im.convert("RGBA")
+        w, h = im.size
+        mask = im.point(lambda p: 255 if p == KEY_INDEX else 0).convert("L")
+        if not key_all:
+            # mark edge-connected key pixels as 128, then keep only those
+            for x in range(w):
+                for y in (0, h - 1):
+                    if mask.getpixel((x, y)) == 255:
+                        ImageDraw.floodfill(mask, (x, y), 128)
+            for y in range(h):
+                for x in (0, w - 1):
+                    if mask.getpixel((x, y)) == 255:
+                        ImageDraw.floodfill(mask, (x, y), 128)
+            mask = mask.point(lambda v: 255 if v == 128 else 0)
+        alpha = mask.point(lambda v: 0 if v else 255)
+        rgba.putalpha(alpha)
+    if mirror:
+        rgba = ImageOps.mirror(rgba)
     buf = io.BytesIO()
     rgba.save(buf, "PNG", optimize=True)
     return buf.getvalue(), im.size, keyed
+
+
+def mirrored_names(casts):
+    """Bitmaps the original also uses left-right flipped (CASTS "...RX.bmp")."""
+    if not casts:
+        return set()
+    count, hdr = struct.unpack_from("<II", casts, 32)
+    out = set()
+    for i in range(count):
+        name = casts[hdr + i * 116:hdr + i * 116 + 32].split(b"\0")[0].decode("latin-1")
+        if name.endswith("RX.bmp") and not name.startswith("#"):
+            out.add(name[:-len("RX.bmp")] + ".bmp")
+    return out
 
 
 def wav_to_pcm16(data, rate_out=TARGET_RATE):
@@ -279,21 +311,26 @@ def main(argv=None):
 
     manifest = {"images": {}, "sounds": {}}
     logo_bmp = None
+    to_mirror = mirrored_names(res.get(("NVDCASTFILE", "CASTS")))
     for f in unpack_files(pack):
         with open(os.path.join(raw_dir, "files", f["name"]), "wb") as fh:
             fh.write(f["data"])
         stem = safe_stem(f["name"])
         ext = os.path.splitext(f["name"])[1].lower()
         if ext == ".bmp":
-            png, size, keyed = bmp_to_png(f["data"])
-            with open(os.path.join(img_dir, stem + ".png"), "wb") as fh:
-                fh.write(png)
-            manifest["images"][stem] = {
-                "file": "pkg:/images/game/%s.png" % stem,
-                "original": f["name"], "w": size[0], "h": size[1],
-                "transparent": keyed, "quarter_copy": f["quarter_copy"],
-                "percent_flag": f["percent_flag"],
-            }
+            variants = [(stem, False)]
+            if f["name"] in to_mirror:
+                variants.append((stem + "RX", True))
+            for out_stem, mirror in variants:
+                png, size, keyed = bmp_to_png(f["data"], stem in KEY_ALL_WHITE, mirror)
+                with open(os.path.join(img_dir, out_stem + ".png"), "wb") as fh:
+                    fh.write(png)
+                manifest["images"][out_stem] = {
+                    "file": "pkg:/images/game/%s.png" % out_stem,
+                    "original": f["name"], "w": size[0], "h": size[1],
+                    "transparent": keyed, "mirrored": mirror,
+                    "quarter_copy": f["quarter_copy"], "percent_flag": f["percent_flag"],
+                }
             if stem == "BowlingLogo":
                 logo_bmp = f["data"]
         elif ext == ".wav":

@@ -19,19 +19,11 @@
     <Poster id="image" loadDisplayMode="scaleToFit" />
 
     <Label id="title" translation="[20, 16]" width="1240" horizAlign="center"
-           color="0xFFFFFFFF" text="Elf Bowling - asset check">
-      <Font role="font" uri="font:MediumBoldSystemFontFile" size="30" />
-    </Label>
-    <Label id="imageInfo" translation="[20, 620]" width="1240" horizAlign="center" color="0xFFE680FF">
-      <Font role="font" uri="font:MediumSystemFontFile" size="26" />
-    </Label>
-    <Label id="soundInfo" translation="[20, 656]" width="1240" horizAlign="center" color="0x9CE0FFFF">
-      <Font role="font" uri="font:SmallSystemFontFile" size="22" />
-    </Label>
+           color="0xFFFFFFFF" text="Elf Bowling - asset check" font="font:MediumBoldSystemFont" />
+    <Label id="imageInfo" translation="[20, 620]" width="1240" horizAlign="center" color="0xFFE680FF" font="font:MediumSystemFont" />
+    <Label id="soundInfo" translation="[20, 656]" width="1240" horizAlign="center" color="0x9CE0FFFF" font="font:SmallSystemFont" />
     <Label id="help" translation="[20, 690]" width="1240" horizAlign="center" color="0xAAAAAAFF"
-           text="LEFT/RIGHT image   UP/DOWN sound   OK play   * backdrop">
-      <Font role="font" uri="font:SmallestSystemFontFile" size="18" />
-    </Label>
+           text="LEFT/RIGHT image   UP/DOWN sound   OK play   * backdrop" font="font:SmallestSystemFont" />
 
     <SoundEffect id="sfx" />
   </children>

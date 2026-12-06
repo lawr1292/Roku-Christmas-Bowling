@@ -1,4 +1,13 @@
 ' ---------------------------------------------------------------------------
+' Where the original 640x480 screen goes on the 1280x720 TV picture. Many TVs
+' crop the edges (overscan), so the game fits Roku's "action safe" area, the
+' inner 90%: 1.35x -> 864x648, centred.
+' ---------------------------------------------------------------------------
+function StageFit() as object
+    return { x: 208, y: 36, scale: 1.35 }
+end function
+
+' ---------------------------------------------------------------------------
 ' Elf placement. The original computes these in code (they are not in the
 ' layout data), so they're derived from the pin-map triangle and the elf
 ' sprites' measured bounds. Tweak here.
@@ -28,7 +37,12 @@ end function
 
 ' ---------------------------------------------------------------------------
 sub init()
+    m.top.backgroundColor = "0x000000FF"
+    m.top.backgroundURI = ""
     m.stage = m.top.findNode("stage")
+    fit = StageFit()
+    m.stage.translation = [fit.x, fit.y]
+    m.stage.scale = [fit.scale, fit.scale]
     m.leftView = m.top.findNode("leftView")
     m.rightView = m.top.findNode("rightView")
     m.overlay = m.top.findNode("overlay")
@@ -59,7 +73,7 @@ end sub
 ' ---------------------------------------------------------------------------
 
 ' Place image `stem` centred on (x, y) in original 640x480 coordinates
-function addSprite(parent as object, stem as string, x as float, y as float, mirror = false as boolean, scale = 1.0 as float) as object
+function addSprite(parent as object, stem as string, x as float, y as float, scale = 1.0 as float) as object
     info = m.assets.images[stem]
     if info = invalid
         print "GameScene: missing image "; stem
@@ -71,22 +85,19 @@ function addSprite(parent as object, stem as string, x as float, y as float, mir
     p.width = w
     p.height = h
     p.translation = [x - w / 2, y - h / 2]
-    if mirror
-        p.scaleRotateCenter = [w / 2, h / 2]
-        p.scale = [-1, 1]
-    end if
     p.uri = info.file
     return p
 end function
 
-' Place a sprite at the position the original layout gives `name`
-function addLaid(parent as object, name as string, stem as string, mirror = false as boolean) as object
+' Place a sprite at the position the original layout gives `name`.
+' Flipped pieces use the original's pre-built "RX" copies (stem + "RX").
+function addLaid(parent as object, name as string, stem as string) as object
     spot = m.L[name]
     if spot = invalid
         print "GameScene: no layout for "; name
         return invalid
     end if
-    return addSprite(parent, stem, spot.x, spot.y, mirror)
+    return addSprite(parent, stem, spot.x, spot.y)
 end function
 
 ' Elf built from the original's three layers: body, head, arms
@@ -94,9 +105,9 @@ function addElf(parent as object, x as float, feetY as float, scale as float) as
     place = ElfPlacement()
     g = parent.createChild("Group")
     cy = feetY - place.feetOffset * scale
-    addSprite(g, "Elf_Body0", x, cy, false, scale)
-    addSprite(g, "Elf0", x, cy, false, scale)
-    addSprite(g, "Elf_ArmsNothing", x, cy, false, scale)
+    addSprite(g, "Elf_Body0", x, cy, scale)
+    addSprite(g, "Elf0", x, cy, scale)
+    addSprite(g, "Elf_ArmsNothing", x, cy, scale)
     return g
 end function
 
@@ -120,9 +131,9 @@ end function
 sub buildLeftView()
     v = m.leftView
     addLaid(v, "LeftSceneL", "LeftSceneBottom")
-    addLaid(v, "LeftSceneR", "LeftSceneBottom", true)
+    addLaid(v, "LeftSceneR", "LeftSceneBottomRX")
     addLaid(v, "LeftSceneTopL", "LeftSceneTop")
-    addLaid(v, "LeftSceneTopR", "LeftSceneTop", true)
+    addLaid(v, "LeftSceneTopR", "LeftSceneTopRX")
     addLaid(v, "LeftRake", "OneRacker")
     m.leftElves = addElfFormation(v, ElfPlacement().left)
     m.aimMarker = addLaid(v, "xMarker", "MarkerOff")
@@ -133,9 +144,9 @@ end sub
 sub buildRightView()
     v = m.rightView
     addLaid(v, "RightSceneL", "RightSceneBottom")
-    addLaid(v, "RightSceneR", "RightSceneBottom", true)
+    addLaid(v, "RightSceneR", "RightSceneBottomRX")
     addLaid(v, "BackWallL", "RightSceneTop")
-    addLaid(v, "BackWallR", "RightSceneTop", true)
+    addLaid(v, "BackWallR", "RightSceneTopRX")
     m.rightElves = addElfFormation(v, ElfPlacement().right)
     addLaid(v, "Rake", "Rake")   ' parked above the screen until the elves are reset
 end sub
@@ -174,21 +185,23 @@ end sub
 
 ' Convert original coordinates to screen pixels
 function toScreen(x as float, y as float) as object
-    return [160 + x * 1.5, y * 1.5]
+    fit = StageFit()
+    return [fit.x + x * fit.scale, fit.y + y * fit.scale]
 end function
 
 function makeLabel(parent as object, x as float, y as float, w as float, h as float, size as integer) as object
     lbl = parent.createChild("Label")
+    k = StageFit().scale
     lbl.translation = toScreen(x, y)
-    lbl.width = w * 1.5
-    lbl.height = h * 1.5
+    lbl.width = w * k
+    lbl.height = h * k
     lbl.horizAlign = "center"
     lbl.vertAlign = "center"
     lbl.color = "0x000000FF"
-    f = CreateObject("roSGNode", "Font")
-    f.uri = "font:SmallestBoldSystemFontFile"
-    f.size = size
-    lbl.font = f
+    ' Built-in fonts are chosen by name; setting the string gives this label
+    ' its own Font node, whose size can then be changed
+    lbl.font = "font:SmallestBoldSystemFont"
+    lbl.font.size = size
     return lbl
 end function
 
@@ -204,15 +217,15 @@ sub buildScoreText()
         top = spot.y - 13
         marks = []
         if i < 9
-            marks.push(makeLabel(m.scoreText, left + 8, top, 11, 11, 15))
-            marks.push(makeLabel(m.scoreText, left + 19, top, 11, 11, 15))
+            marks.push(makeLabel(m.scoreText, left + 8, top, 11, 11, 14))
+            marks.push(makeLabel(m.scoreText, left + 19, top, 11, 11, 14))
         else
-            marks.push(makeLabel(m.scoreText, left, top, 8, 11, 15))
-            marks.push(makeLabel(m.scoreText, left + 8, top, 11, 11, 15))
-            marks.push(makeLabel(m.scoreText, left + 19, top, 11, 11, 15))
+            marks.push(makeLabel(m.scoreText, left, top, 8, 11, 14))
+            marks.push(makeLabel(m.scoreText, left + 8, top, 11, 11, 14))
+            marks.push(makeLabel(m.scoreText, left + 19, top, 11, 11, 14))
         end if
         m.markLabels.push(marks)
-        m.totalLabels.push(makeLabel(m.scoreText, left, top + 12, 31, 14, 18))
+        m.totalLabels.push(makeLabel(m.scoreText, left, top + 12, 31, 14, 16))
     end for
 end sub
 
