@@ -41,7 +41,9 @@ end function
 ' Timings (seconds)
 function Timing() as object
     return {
-        aimStep: 0.07        ' sweep moves one stop (arrow or gap) this often
+        aimStep: 0.04        ' sweep moves one stop (arrow or gap) this often. The
+                             ' original asks Windows for 20ms, which its coarse
+                             ' clock stretches to roughly 30-55ms in practice
         rise: 0.3            ' OK pressed -> Santa rises into view
         windup: 0.45         ' OK pressed -> ball leaves Santa's hand
         throwPose: 0.95      ' OK pressed -> Santa drops the follow-through pose
@@ -409,17 +411,18 @@ function stateTime() as float
 end function
 
 sub startAim()
-    m.aimState = (Aim_StateCount(m.lane) - 1) \ 2   ' sweep starts in the middle
+    m.aimState = 0   ' sweep starts at the left arrow
     m.aimShown = ""
     enterState("aim")
 end sub
 
-' Ping-pong over the sweep stops, starting from the middle going right.
+' Ping-pong over the sweep stops, starting at the left arrow going right
+' (as the original does).
 ' Returns { state, rising }: the stop (arrow or gap) and the sweep direction.
 function aimStateAt(t as float) as object
     n = Aim_StateCount(m.lane)
     period = 2 * (n - 1)
-    p = (Int(t / m.T.aimStep) + (n - 1) \ 2) mod period
+    p = Int(t / m.T.aimStep) mod period
     rising = true
     if p > n - 1
         p = period - p
@@ -427,16 +430,6 @@ function aimStateAt(t as float) as object
     end if
     return { state: p, rising: rising }
 end function
-
-' While sweeping, only whole arrows light: in a gap, the arrow it just passed
-' stays lit. The two half-lit arrows only appear if it's stopped in a gap.
-sub showSweep(a as object)
-    state = a.state
-    if state mod 2 = 1
-        if a.rising then state = state - 1 else state = state + 1
-    end if
-    showAim(state)
-end sub
 
 sub showAim(state as integer)
     key = state.toStr()
@@ -446,7 +439,7 @@ sub showAim(state as integer)
     for i = 0 to m.arrows.count() - 1
         setSprite(m.arrows[i], "MarkerOff")
     end for
-    ' on an arrow: it lights yellow; between two: both light (half-lit art)
+    ' on an arrow: it lights yellow; between two: both half-lit
     stem = "MarkerOn"
     if state mod 2 = 1 then stem = "MarkerHalf"
     for each i in lit
@@ -478,7 +471,7 @@ end sub
 sub onTick()
     t = stateTime()
     if m.state = "aim"
-        showSweep(aimStateAt(t))
+        showAim(aimStateAt(t).state)
     else if m.state = "throw"
         f = t / m.T.rise
         if f > 1 then f = 1

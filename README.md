@@ -78,11 +78,11 @@ The app shows up as **Elf Bowling** under your streaming channels.
 | OK | stop the aim light and throw (after the last frame: new game) |
 | ✱ | new game |
 
-How a throw works (as in the original): a yellow light sweeps back and forth across the
-red arrows on the lane. It can stop on an arrow, or between two arrows, in which case
-both light up. The centre arrow has a second arrow on top and never lights. Press OK to
-throw. The ball rolls over the lit spot, so the centre sends it straight at the head elf
-and the outer arrows send it into the gutter.
+How a throw works (taken from the original's code): a light sweeps back and forth across
+the 15 red arrows on the lane. It moves half an arrow per step, so it alternates between an
+arrow lit yellow and the two arrows either side of a gap lit half (orange). Press OK to
+throw from wherever it is. The ball rolls over the lit spot, so the centre sends it straight
+at the head elf and the outer arrows send it into the gutter.
 
 ### Asset browser (from phase 1)
 

@@ -60,26 +60,22 @@ function Lane_Screen(L as object, x as float, z as float) as object
 end function
 
 ' ---------------------------------------------------------------------------
-' Aim sweep: 2N-1 stops, on each arrow and between each pair.
+' Aim sweep: 2N-1 stops, on each arrow and between each pair. Matches the
+' original's code: a position 0..1400 (arrow i at 100*i) moves 50 per tick
+' and bounces at the ends; stop = position / 50. Each arrow shows yellow at
+' distance 0, half-lit at distance 50, off otherwise - so during the sweep
+' you see arrow, half-lit pair, next arrow, and so on.
 ' ---------------------------------------------------------------------------
 function Aim_StateCount(L as object) as integer
     return 2 * L.arrowCount - 1
 end function
 
-' Arrows lit for a sweep stop: one arrow, or the two either side of a gap.
-' The centre arrow (under xMarker) never lights.
+' Arrows lit for a sweep stop: one arrow (yellow), or the two either side of
+' a gap (half-lit)
 function Aim_Lit(L as object, state as integer) as object
-    centre = (L.arrowCount - 1) \ 2
-    lit = []
-    if state mod 2 = 0
-        a = state \ 2
-        if a <> centre then lit.push(a)
-    else
-        a = (state - 1) \ 2
-        if a <> centre then lit.push(a)
-        if a + 1 <> centre then lit.push(a + 1)
-    end if
-    return lit
+    if state mod 2 = 0 then return [state \ 2]
+    a = (state - 1) \ 2
+    return [a, a + 1]
 end function
 
 ' Arrow centre x in the left view
