@@ -77,6 +77,9 @@ sub init()
     m.lane = Lane()
     m.T = Timing()
     m.pins = Throw_Pins(m.lane)
+    ' Close-up camera: ball's ground point passes each elf row at its feet
+    place = ElfPlacement().right
+    m.closeUp = CloseUp_Fit(m.pins[9].z, m.pins[0].z, place.backFeetY + 3 * place.rowStep, place.backFeetY, Lane_ZAtY(m.lane, m.lane.closeUpEnterY), 540)
 
     buildLeftView()
     buildRightView()
@@ -121,6 +124,40 @@ end sub
 
 sub setSantaY(cy as float)
     moveSprite(m.santa, SantaStand().x, cy)
+end sub
+
+' A ball: one Group holding a Poster for every pre-drawn size, all loaded up
+' front. Switching size just swaps which Poster is visible; changing a
+' Poster's image instead makes it blink while the new image loads.
+' The Group sits on the ball's ground contact point.
+function makeBall(view as object) as object
+    g = view.createChild("Group")
+    g.visible = false
+    posters = {}
+    for each size in Ball_Sizes()
+        info = m.assets.images[size[1]]
+        if info <> invalid
+            p = g.createChild("Poster")
+            p.width = info.w
+            p.height = info.h
+            p.translation = [-info.w / 2, -info.h]
+            p.uri = info.file
+            p.visible = false
+            posters[size[1]] = p
+        end if
+    end for
+    return { group: g, posters: posters, shown: "" }
+end function
+
+sub showBall(ball as object, stem as string, x as float, groundY as float)
+    if ball.shown <> stem
+        if ball.shown <> "" then ball.posters[ball.shown].visible = false
+        p = ball.posters[stem]
+        if p <> invalid then p.visible = true
+        ball.shown = stem
+    end if
+    ball.group.translation = [x, groundY]
+    ball.group.visible = true
 end sub
 
 ' Swap a poster's image, keeping it centred on the same spot
@@ -204,8 +241,7 @@ sub buildLeftView()
     m.leftElfBase = v.getChildCount()
     m.leftElves = addElfFormation(v, ElfPlacement().left)
 
-    m.ballL = addSprite(v, "Ball120", 0, -100)
-    m.ballL.visible = false
+    m.ballL = makeBall(v)
     stand = SantaStand()
     m.santaUpY = stand.y
     m.santaDownY = stand.aimY
@@ -225,8 +261,7 @@ sub buildRightView()
     addLaid(v, "BackWallR", "RightSceneTopRX")
     m.rightElfBase = v.getChildCount()
     m.rightElves = addElfFormation(v, ElfPlacement().right)
-    m.ballR = addSprite(v, "Ball120", 0, -100)
-    m.ballR.visible = false
+    m.ballR = makeBall(v)
 end sub
 
 sub buildOverlay()
@@ -353,8 +388,8 @@ sub newGame(numPlayers as integer)
     for i = 0 to 9
         m.standing.push(true)
     end for
-    m.ballL.visible = false
-    m.ballR.visible = false
+    m.ballL.group.visible = false
+    m.ballR.group.visible = false
     m.rake.translation = [m.rake.translation[0], m.rakeUpY]
     m.leftRake.translation = [m.leftRake.translation[0], m.leftRakeY]
     setSprite(m.santa, "Santa1")
@@ -375,23 +410,38 @@ end function
 
 sub startAim()
     m.aimState = (Aim_StateCount(m.lane) - 1) \ 2   ' sweep starts in the middle
-    m.aimShown = -1
-    showAim(m.aimState)
+    m.aimShown = ""
     enterState("aim")
 end sub
 
-' Ping-pong over the sweep stops, starting from the middle going right
-function aimStateAt(t as float) as integer
+' Ping-pong over the sweep stops, starting from the middle going right.
+' Returns { state, rising }: the stop (arrow or gap) and the sweep direction.
+function aimStateAt(t as float) as object
     n = Aim_StateCount(m.lane)
     period = 2 * (n - 1)
     p = (Int(t / m.T.aimStep) + (n - 1) \ 2) mod period
-    if p > n - 1 then p = period - p
-    return p
+    rising = true
+    if p > n - 1
+        p = period - p
+        rising = false
+    end if
+    return { state: p, rising: rising }
 end function
 
+' While sweeping, only whole arrows light: in a gap, the arrow it just passed
+' stays lit. The two half-lit arrows only appear if it's stopped in a gap.
+sub showSweep(a as object)
+    state = a.state
+    if state mod 2 = 1
+        if a.rising then state = state - 1 else state = state + 1
+    end if
+    showAim(state)
+end sub
+
 sub showAim(state as integer)
-    if state = m.aimShown then return
-    m.aimShown = state
+    key = state.toStr()
+    if key = m.aimShown then return
+    m.aimShown = key
     lit = Aim_Lit(m.lane, state)
     for i = 0 to m.arrows.count() - 1
         setSprite(m.arrows[i], "MarkerOff")
@@ -404,8 +454,12 @@ sub showAim(state as integer)
     end for
 end sub
 
-sub throwBall()
-    m.aimState = m.aimShown
+' `forceState` (tests only) throws from a given sweep stop
+sub throwBall(forceState = -1 as integer)
+    ' stop where the sweep really is, which may be between two arrows
+    m.aimState = aimStateAt(stateTime()).state
+    if forceState >= 0 then m.aimState = forceState
+    showAim(m.aimState)
     wobble = (Rnd(0) * 2 - 1) * m.lane.jitter
     m.plan = Throw_Plan(m.lane, m.aimState, wobble)
     m.falls = Throw_Resolve(m.lane, m.plan, m.standing)
@@ -424,7 +478,7 @@ end sub
 sub onTick()
     t = stateTime()
     if m.state = "aim"
-        showAim(aimStateAt(t))
+        showSweep(aimStateAt(t))
     else if m.state = "throw"
         f = t / m.T.rise
         if f > 1 then f = 1
@@ -451,8 +505,8 @@ sub onTick()
             end if
         end for
         if z >= m.lane.endZ and allDone
-            m.ballL.visible = false
-            m.ballR.visible = false
+            m.ballL.group.visible = false
+            m.ballR.group.visible = false
             enterState("settle")
         end if
     else if m.state = "settle"
@@ -471,8 +525,8 @@ end sub
 sub updateBall(z as float)
     L = m.lane
     if z >= L.endZ
-        m.ballL.visible = false
-        m.ballR.visible = false
+        m.ballL.group.visible = false
+        m.ballR.group.visible = false
         return
     end if
     x = Throw_X(L, m.plan, z)
@@ -483,29 +537,20 @@ sub updateBall(z as float)
 
     ' Left view: long shot down the lane
     s = Lane_Screen(L, x, z)
-    d = L.ballSize * s.halfW
-    setSprite(m.ballL, Ball_Sprite(d))
-    r = m.ballL.height / 2
-    m.ballL.translation = [s.x - m.ballL.width / 2, s.y - r - m.ballL.height / 2]
-    m.ballL.visible = true
-    placeAmongElves(m.leftView, m.ballL, m.leftElfBase, z, 1)   ' Santa stays on top
+    showBall(m.ballL, Ball_Sprite(L.ballSize * s.halfW), s.x, s.y)
+    placeAmongElves(m.leftView, m.ballL.group, m.leftElfBase, z, 1)   ' Santa stays on top
 
-    ' Right view: close-up as it reaches the elves. Same depth scale as the
-    ' formation: front row feet y=370 ... back row y=250.
-    zFront = m.pins[9].z
-    zBack = m.pins[0].z
-    place = ElfPlacement().right
-    frontY = place.backFeetY + 3 * place.rowStep
-    groundY = frontY - (z - zFront) * (frontY - place.backFeetY) / (zBack - zFront)
-    pxPerLane = (place.spacing / 2) / L.pinStep
-    dr = 56 * zFront / z
-    if groundY < 520 and groundY > 195
-        setSprite(m.ballR, Ball_Sprite(dr))
-        m.ballR.translation = [place.cx + x * pxPerLane - m.ballR.width / 2, groundY - m.ballR.height]
-        m.ballR.visible = true
-        placeAmongElves(m.rightView, m.ballR, m.rightElfBase, z, 0)
+    ' Right view: the close-up only shows the end of the lane, so the ball
+    ' rolls in from the bottom just as the left view's ball nears the elves
+    cam = m.closeUp
+    if z >= cam.enterZ
+        place = ElfPlacement().right
+        pxPerLane = (place.spacing / 2) / L.pinStep
+        size = CloseUp_BallSize(cam, z, 56)
+        showBall(m.ballR, Ball_Sprite(size), place.cx + x * pxPerLane, CloseUp_Y(cam, z))
+        placeAmongElves(m.rightView, m.ballR.group, m.rightElfBase, z, 0)
     else
-        m.ballR.visible = false
+        m.ballR.group.visible = false
     end if
 end sub
 

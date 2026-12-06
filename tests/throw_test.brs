@@ -80,6 +80,17 @@ sub Main()
     check("tiny ball", Ball_Sprite(5), "Ball-10")
     check("mid ball", Ball_Sprite(30), "Ball50")
 
+    ' --- close-up camera -------------------------------------------------------
+    zF = Lane_ZAtY(L, Throw_RowY(L, 3))
+    zB = Lane_ZAtY(L, Throw_RowY(L, 0))
+    zE = Lane_ZAtY(L, L.closeUpEnterY)
+    cam = CloseUp_Fit(zF, zB, 332, 242, zE, 540)
+    checkNear("close-up: front row at its feet", CloseUp_Y(cam, zF), 332, 0.5)
+    checkNear("close-up: back row at its feet", CloseUp_Y(cam, zB), 242, 0.5)
+    checkNear("close-up: enters from the bottom", CloseUp_Y(cam, zE), 540, 1)
+    check("close-up: enters only near the elves", zE > 3.2, true)
+    check("close-up: ball smaller at the back", CloseUp_BallSize(cam, zB, 56) < 56, true)
+
     print ""
     print "passed: "; m.passes; "  failed: "; m.fails
     if m.fails > 0 then print "TESTS FAILED" else print "ALL TESTS PASSED"

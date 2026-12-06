@@ -16,6 +16,9 @@ function Lane() as object
         startY: 510.0        ' ball enters here (layout.json LeftBall y)
         cx: 160.0            ' lane centre x in the left view
         endZ: 6.2            ' the ball is gone into the tunnel after this
+        closeUpEnterY: 260.0 ' the ball rolls into the close-up (right view) when
+                             ' the left view's ball reaches this y, just short
+                             ' of the elves
 
         ' Aim arrows: a row across the lane just under the centre "xMarker".
         ' Measured from a screenshot of the original: 15 arrows, 12px apart.
@@ -199,12 +202,47 @@ function Throw_Resolve(L as object, plan as object, standing as object) as objec
     return falls
 end function
 
-' Ball sprite for a diameter in pixels: the original's pre-drawn sizes
+' The original's pre-drawn ball sizes: [diameter px, image]
+function Ball_Sizes() as object
+    return [[14, "Ball-10"], [16, "Ball00"], [18, "Ball10"], [20, "Ball20"], [22, "Ball30"], [24, "Ball40"], [28, "Ball50"], [32, "Ball60"], [38, "Ball70"], [42, "Ball80"], [48, "Ball90"], [56, "Ball100"], [68, "Ball110"], [80, "Ball120"]]
+end function
+
+' Ball sprite for a diameter in pixels
 function Ball_Sprite(diameter as float) as string
-    sizes = [[14, "Ball-10"], [16, "Ball00"], [18, "Ball10"], [20, "Ball20"], [22, "Ball30"], [24, "Ball40"], [28, "Ball50"], [32, "Ball60"], [38, "Ball70"], [42, "Ball80"], [48, "Ball90"], [56, "Ball100"], [68, "Ball110"], [80, "Ball120"]]
+    sizes = Ball_Sizes()
     best = sizes[0]
     for each s in sizes
         if Abs(s[0] - diameter) < Abs(best[0] - diameter) then best = s
     end for
     return best[1]
+end function
+
+' ---------------------------------------------------------------------------
+' Close-up (right view) camera. It sits near the elves, so it has its own
+' perspective: ground y = H + K / (z - c). Fitted so the ball's ground point
+' passes the front and back elf rows at their feet, and comes up from the
+' bottom (enterY) at enterZ.
+' ---------------------------------------------------------------------------
+function CloseUp_Fit(zFront as float, zBack as float, frontY as float, backY as float, enterZ as float, enterY as float) as object
+    lo = 0.0
+    hi = enterZ - 0.001
+    for i = 1 to 60
+        c = (lo + hi) / 2
+        K = (frontY - backY) / (1 / (zFront - c) - 1 / (zBack - c))
+        H = frontY - K / (zFront - c)
+        if H + K / (enterZ - c) < enterY then lo = c else hi = c
+    end for
+    c = (lo + hi) / 2
+    K = (frontY - backY) / (1 / (zFront - c) - 1 / (zBack - c))
+    return { c: c, H: frontY - K / (zFront - c), K: K, zFront: zFront, enterZ: enterZ }
+end function
+
+function CloseUp_Y(cam as object, z as float) as float
+    return cam.H + cam.K / (z - cam.c)
+end function
+
+' Ball diameter in the close-up. The original draws every elf row the same
+' size, so the ball shrinks only gently with distance.
+function CloseUp_BallSize(cam as object, z as float, frontSize as float) as float
+    return frontSize * ((cam.zFront - cam.c) / (z - cam.c)) ^ 0.35
 end function
