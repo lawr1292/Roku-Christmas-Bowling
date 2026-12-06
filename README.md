@@ -18,6 +18,30 @@ written in BrightScript + SceneGraph and built around the game's original art an
 | 3 | Aim / power / throw with the Roku remote | ⏳ |
 | 4 | Ball physics, elf collisions & reactions | ⏳ |
 | 5 | Scoring, title screen, menus | ⏳ |
+| 6 | Multiplayer (see below) | ⏳ |
+
+## Planned: multiplayer (1–8 players)
+
+Kept deliberately simple; no names, no new artwork.
+
+- **Players are told apart by Santa's coat colour.** Recoloured at build time by swapping
+  the coat's palette entries in the original sprites. Colours: red (original), blue, green,
+  yellow, purple, orange, white/silver, black. Similar shades are kept apart, and red/green
+  aren't used next to each other.
+- **"How many players?" screen** before the game starts.
+- **Standard rotation:** each player bowls a full frame, then the next player is up.
+- **One scorecard** in the original position. It shows the current player's scores, with a
+  small swatch in their coat colour.
+- **Turn handover, with no extra screen:** the scorecard switches, Santa reappears in the
+  next coat colour, and an original "Ho Ho Ho" plays.
+- **Final standings screen:** ranked list of coat swatches and total scores.
+
+Scoring code tracks a list of players from phase 2 onward, so multiplayer is an addition,
+not a rewrite.
+
+## Future ideas
+
+- Short game option (5 frames), useful for 8-player games.
 
 ## Build
 
