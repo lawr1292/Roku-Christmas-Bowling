@@ -15,21 +15,24 @@ function Lane() as object
         slope: 0.52          ' lane half-width in px per px below the horizon
         startY: 510.0        ' ball enters here (layout.json LeftBall y)
         cx: 160.0            ' lane centre x in the left view
-        endZ: 5.6            ' the ball is gone into the pit after this
+        endZ: 6.2            ' the ball is gone into the tunnel after this
 
-        ' Aim arrows: a row across the lane under the centre "xMarker"
-        arrowY: 374.0
-        arrowCount: 9
-        arrowSpacing: 22.0
-        reach: 1.25          ' outermost arrow aims this far out (lane units) at the elves
+        ' Aim arrows: a row across the lane just under the centre "xMarker".
+        ' Measured from a screenshot of the original: 15 arrows, 12px apart.
+        arrowY: 386.0
+        arrowCount: 15
+        arrowSpacing: 12.0
+        reach: 0.95          ' outermost arrow aims this far out (lane units) at the elves
 
-        ' Elf formation in the left view: feet y of the back and front rows
-        backRowY: 230.0
-        rowStepY: 4.0
-        pinStep: 0.27        ' lane units between neighbouring slots (half-spacings)
+        ' Elf formation in the left view (measured from the original): feet y
+        ' of the back row and the step between rows
+        backRowY: 225.5
+        rowStepY: 7.0
+        pinStep: 0.21        ' lane units between neighbouring slots (half-spacings)
 
         ballSize: 0.4        ' ball diameter, lane units
-        hitRadius: 0.4       ' ball centre within this of an elf = direct hit
+        hitRadius: 0.31      ' ball centre within this of an elf = direct hit
+        knockTol: 0.12       ' how close behind-diagonal an elf must be to get knocked
         chance: 0.7          ' chance a falling elf takes down one behind it
         jitter: 0.04         ' random wobble on each throw, lane units
     }
@@ -185,7 +188,7 @@ function Throw_Resolve(L as object, plan as object, standing as object) as objec
             rowsBack = p.row - b.row
             if standing[j] and not down[j] and rowsBack >= 1 and rowsBack <= 2
                 aimX = p.x + dir * L.pinStep * rowsBack
-                if Abs(b.x - aimX) < 0.15 and Rnd(0) <= L.chance
+                if Abs(b.x - aimX) < L.knockTol and Rnd(0) <= L.chance
                     down[j] = true
                     falls.push({ pin: j, z: b.z, delay: f.delay + 0.12 * rowsBack, direct: false, push: dir * 1.0 })
                 end if

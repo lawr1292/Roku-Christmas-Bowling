@@ -13,24 +13,24 @@ sub Main()
     checkNear("ball enters at z=1", Lane_YAtZ(L, 1), 510, 0.01)
 
     ' --- aim sweep ---------------------------------------------------------
-    check("17 sweep stops", Aim_StateCount(L), 17)
+    check("29 sweep stops", Aim_StateCount(L), 29)
     check("stop 0 lights arrow 0", join(Aim_Lit(L, 0)), "0")
     check("stop 1 lights arrows 0 and 1", join(Aim_Lit(L, 1)), "01")
-    check("centre stop lights nothing", join(Aim_Lit(L, 8)), "")
-    check("just left of centre lights only arrow 3", join(Aim_Lit(L, 7)), "3")
-    check("just right of centre lights only arrow 5", join(Aim_Lit(L, 9)), "5")
-    check("last stop lights arrow 8", join(Aim_Lit(L, 16)), "8")
-    checkNear("centre arrow under xMarker", Aim_ArrowX(L, 4), 160, 0.01)
+    check("centre stop lights nothing", join(Aim_Lit(L, 14)), "")
+    check("just left of centre lights only arrow 6", join(Aim_Lit(L, 13)), "6")
+    check("just right of centre lights only arrow 8", join(Aim_Lit(L, 15)), "8")
+    check("last stop lights arrow 14", join(Aim_Lit(L, 28)), "14")
+    checkNear("centre arrow under xMarker", Aim_ArrowX(L, 7), 160, 0.01)
 
     ' --- ball path -----------------------------------------------------------
-    p = Throw_Plan(L, 8, 0)
+    p = Throw_Plan(L, 14, 0)
     checkNear("centre throw starts centred", p.x0, 0, 0.0001)
     checkNear("centre throw stays centred", Throw_X(L, p, 5), 0, 0.0001)
     check("centre throw no gutter", p.gutterZ, invalid)
-    p = Throw_Plan(L, 12, 0)
+    p = Throw_Plan(L, 20, 0)
     zA = Lane_ZAtY(L, L.arrowY)
-    checkNear("ball crosses the lit arrow", Lane_Screen(L, Throw_X(L, p, zA), zA).x, Aim_ArrowX(L, 6), 0.01)
-    p = Throw_Plan(L, 16, 0)
+    checkNear("ball crosses the lit arrow", Lane_Screen(L, Throw_X(L, p, zA), zA).x, Aim_ArrowX(L, 10), 0.01)
+    p = Throw_Plan(L, 28, 0)
     check("outermost stop goes in the gutter", p.gutterZ <> invalid, true)
     check("right gutter", p.gutterSide, 1)
     p = Throw_Plan(L, 0, 0)
@@ -39,15 +39,15 @@ sub Main()
     ' --- elves ---------------------------------------------------------------
     standing = allUp()
     L.chance = 0
-    falls = Throw_Resolve(L, Throw_Plan(L, 8, 0), standing)
+    falls = Throw_Resolve(L, Throw_Plan(L, 14, 0), standing)
     check("head-on, no knock-ons: 6 direct hits", falls.count(), 6)
     check("front elf goes first", falls[0].pin, 9)
     L.chance = 1
-    falls = Throw_Resolve(L, Throw_Plan(L, 8, 0), standing)
+    falls = Throw_Resolve(L, Throw_Plan(L, 14, 0), standing)
     check("head-on, every knock-on: strike", falls.count(), 10)
     falls = Throw_Resolve(L, Throw_Plan(L, 0, 0), standing)
     check("gutter ball knocks nothing", falls.count(), 0)
-    falls = Throw_Resolve(L, Throw_Plan(L, 16, 0), standing)
+    falls = Throw_Resolve(L, Throw_Plan(L, 28, 0), standing)
     check("other gutter knocks nothing", falls.count(), 0)
 
     ' standing elves only
@@ -56,10 +56,10 @@ sub Main()
         standing[i] = (i = 0)    ' only the back-left elf left
     end for
     L.chance = 1
-    falls = Throw_Resolve(L, Throw_Plan(L, 8, 0), standing)
+    falls = Throw_Resolve(L, Throw_Plan(L, 14, 0), standing)
     check("down-the-middle misses a lone corner elf", falls.count(), 0)
     hit = false
-    for s = 0 to 16
+    for s = 0 to 28
         if Throw_Resolve(L, Throw_Plan(L, s, 0), standing).count() = 1 then hit = true
     end for
     check("some aim picks off the corner elf", hit, true)
@@ -67,7 +67,7 @@ sub Main()
     ' every aim gives a legal count
     L.chance = 0.7
     ok = true
-    for s = 0 to 16
+    for s = 0 to 28
         for t = 1 to 20
             n = Throw_Resolve(L, Throw_Plan(L, s, 0), allUp()).count()
             if n < 0 or n > 10 then ok = false

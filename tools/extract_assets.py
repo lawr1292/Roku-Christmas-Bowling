@@ -64,6 +64,9 @@ PACK_MAGIC = b"NVD Rules!"
 # white stays white. Images listed here have real see-through holes instead.
 KEY_INDEX = 255
 KEY_ALL_WHITE = {"SnowFlake1b", "SnowFlake2b", "SnowFlake3b"}
+# The layout data flags these as transparent (0x100) even though their corner
+# pixel isn't the key colour, e.g. the tunnel opening in the top scenery.
+KEY_FORCE = {"LeftSceneTop", "RightSceneTop"}
 TARGET_RATE = 44100  # Roku plays 16-bit PCM WAV; normalise everything to this
 
 
@@ -179,14 +182,14 @@ def safe_stem(name):
 # --------------------------------------------------------------------------
 # Conversions
 # --------------------------------------------------------------------------
-def bmp_to_png(data, key_all=False, mirror=False):
+def bmp_to_png(data, key_all=False, mirror=False, force_key=False):
     """8-bit BMP -> RGBA PNG. If the top-left pixel is the white key colour the
     image is a sprite: key-white reachable from the edges becomes transparent
     (or all key-white, with key_all). mirror=True makes the original's "RX"
     left-right flipped copy."""
     im = Image.open(io.BytesIO(data))
     im.load()
-    keyed = im.mode == "P" and im.getpixel((0, 0)) == KEY_INDEX
+    keyed = im.mode == "P" and (im.getpixel((0, 0)) == KEY_INDEX or force_key)
     rgba = im.convert("RGBA")
     if keyed:
         w, h = im.size
@@ -322,7 +325,8 @@ def main(argv=None):
             if f["name"] in to_mirror:
                 variants.append((stem + "RX", True))
             for out_stem, mirror in variants:
-                png, size, keyed = bmp_to_png(f["data"], stem in KEY_ALL_WHITE, mirror)
+                png, size, keyed = bmp_to_png(f["data"], stem in KEY_ALL_WHITE, mirror,
+                                              stem in KEY_FORCE)
                 with open(os.path.join(img_dir, out_stem + ".png"), "wb") as fh:
                     fh.write(png)
                 manifest["images"][out_stem] = {

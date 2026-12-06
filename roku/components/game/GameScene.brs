@@ -9,9 +9,9 @@ end function
 
 ' ---------------------------------------------------------------------------
 ' Elf placement. The original computes these in code (they are not in the
-' layout data), so they're derived from the pin-map triangle and the elf
-' sprites' measured bounds. The left view uses the lane geometry in Throw.brs
-' so the ball and the elves always agree.
+' layout data); these were measured from a screenshot of the original. The
+' left view's rows come from the lane geometry in Throw.brs so the ball and
+' the elves always agree.
 ' ---------------------------------------------------------------------------
 function ElfPlacement() as object
     L = Lane()
@@ -20,17 +20,17 @@ function ElfPlacement() as object
         feetOffset: 43
         ' Far end of the lane in the left view, at the quarter size the
         ' original pre-builds ("#4" frames)
-        left: { cx: L.cx, backFeetY: L.backRowY, spacing: 19, rowStep: L.rowStepY, scale: 0.25 }
+        left: { cx: L.cx, backFeetY: L.backRowY, spacing: 17.5, rowStep: L.rowStepY, scale: 0.25 }
         ' Close-up in the right view, full size
-        right: { cx: 480, backFeetY: 250, spacing: 74, rowStep: 40, scale: 1.0 }
+        right: { cx: 480, backFeetY: 242, spacing: 70, rowStep: 30, scale: 1.0 }
     }
 end function
 
-' Santa's spot while throwing. layout.json parks him below the screen
-' (y=610) and the original moves him in code: he'd block the aim arrows, so
-' he's out of sight while you aim, rises to throw, and sinks during the rake.
+' Santa's spots. While aiming, only his hat and head peek up at the bottom of
+' the lane, below the arrows (measured from the original). He rises to throw
+' and sinks back while the rake works.
 function SantaStand() as object
-    return { x: 100, y: 416 }
+    return { x: 100, y: 416, aimY: 540 }
 end function
 
 ' Pins, back row to front: horizontal slot in half-spacings from centre
@@ -176,47 +176,57 @@ end function
 ' Screen construction (draw order follows the original's layout order)
 ' ---------------------------------------------------------------------------
 sub buildLeftView()
+    ' Draw order follows the original's layout order: lane, aim arrows,
+    ' little rake, then the top scenery (which hides the parked rake), then
+    ' the elves, the ball and Santa
     v = m.leftView
     addLaid(v, "LeftSceneL", "LeftSceneBottom")
     addLaid(v, "LeftSceneR", "LeftSceneBottomRX")
-    addLaid(v, "LeftSceneTopL", "LeftSceneTop")
-    addLaid(v, "LeftSceneTopR", "LeftSceneTopRX")
-    m.leftRake = addLaid(v, "LeftRake", "OneRacker")
-    m.leftRakeY = m.leftRake.translation[1]
-    m.leftElfBase = v.getChildCount()
-    m.leftElves = addElfFormation(v, ElfPlacement().left)
 
-    ' Aim arrows; the extra centre arrow (xMarker) sits on top and never lights
+    ' Aim arrows; the extra centre arrow (xMarker) sits just above the middle
+    ' one and never lights
     m.arrows = []
     for i = 0 to m.lane.arrowCount - 1
         m.arrows.push(addSprite(v, "MarkerOff", Aim_ArrowX(m.lane, i), m.lane.arrowY))
     end for
     m.aimMarker = addLaid(v, "xMarker", "MarkerOff")
 
+    ' The little rake's layout spot is its lowered position (its grate would
+    ' show in the tunnel); it's parked higher, hidden behind the top scenery,
+    ' and drops to that spot during the reset
+    m.leftRake = addLaid(v, "LeftRake", "OneRacker")
+    m.leftRakeDrop = 60
+    m.leftRakeY = m.leftRake.translation[1] - m.leftRakeDrop
+    m.leftRake.translation = [m.leftRake.translation[0], m.leftRakeY]
+    addLaid(v, "LeftSceneTopL", "LeftSceneTop")
+    addLaid(v, "LeftSceneTopR", "LeftSceneTopRX")
+
+    m.leftElfBase = v.getChildCount()
+    m.leftElves = addElfFormation(v, ElfPlacement().left)
+
     m.ballL = addSprite(v, "Ball120", 0, -100)
     m.ballL.visible = false
     stand = SantaStand()
     m.santaUpY = stand.y
-    m.santaDownY = m.L.Santa.y
+    m.santaDownY = stand.aimY
     m.santa = addSprite(v, "Santa1", stand.x, m.santaDownY)
 end sub
 
 sub buildRightView()
+    ' Original order: lane, the big rake, then the back wall, which hides the
+    ' parked rake (the rake hangs at y=-170 and its crossbar would otherwise
+    ' show at the top), then the elves and the ball
     v = m.rightView
     addLaid(v, "RightSceneL", "RightSceneBottom")
     addLaid(v, "RightSceneR", "RightSceneBottomRX")
+    m.rake = addLaid(v, "Rake", "Rake")
+    m.rakeUpY = m.rake.translation[1]
     addLaid(v, "BackWallL", "RightSceneTop")
     addLaid(v, "BackWallR", "RightSceneTopRX")
     m.rightElfBase = v.getChildCount()
     m.rightElves = addElfFormation(v, ElfPlacement().right)
     m.ballR = addSprite(v, "Ball120", 0, -100)
     m.ballR.visible = false
-    ' The big rake that resets the elves. layout.json parks it at y=-170, but
-    ' it's 360px tall so its crossbar would poke into view; keep it fully
-    ' above the screen until it comes down.
-    m.rake = addLaid(v, "Rake", "Rake")
-    m.rakeUpY = -m.rake.height - 1
-    m.rake.translation = [m.rake.translation[0], m.rakeUpY]
 end sub
 
 sub buildOverlay()
@@ -478,7 +488,7 @@ sub updateBall(z as float)
     r = m.ballL.height / 2
     m.ballL.translation = [s.x - m.ballL.width / 2, s.y - r - m.ballL.height / 2]
     m.ballL.visible = true
-    placeAmongElves(m.leftView, m.ballL, m.leftElfBase, z)
+    placeAmongElves(m.leftView, m.ballL, m.leftElfBase, z, 1)   ' Santa stays on top
 
     ' Right view: close-up as it reaches the elves. Same depth scale as the
     ' formation: front row feet y=370 ... back row y=250.
@@ -493,23 +503,23 @@ sub updateBall(z as float)
         setSprite(m.ballR, Ball_Sprite(dr))
         m.ballR.translation = [place.cx + x * pxPerLane - m.ballR.width / 2, groundY - m.ballR.height]
         m.ballR.visible = true
-        placeAmongElves(m.rightView, m.ballR, m.rightElfBase, z)
+        placeAmongElves(m.rightView, m.ballR, m.rightElfBase, z, 0)
     else
         m.ballR.visible = false
     end if
 end sub
 
 ' Keep the ball drawn behind elves nearer the viewer and in front of the
-' rest. Before it reaches the elves it sits just under the top-most sprite
-' (Santa on the left, the rake on the right), above everything else.
-sub placeAmongElves(view as object, ball as object, elfBase as integer, z as float)
+' rest. Before it reaches the elves it goes above everything except the last
+' `keepOnTop` sprites (Santa, in the left view).
+sub placeAmongElves(view as object, ball as object, elfBase as integer, z as float, keepOnTop as integer)
     farther = 0
     for each p in m.pins
         if p.z > z then farther = farther + 1
     end for
     ' index among the other children (the ball itself not counted)
     if farther = 10
-        want = view.getChildCount() - 2
+        want = view.getChildCount() - 1 - keepOnTop
     else
         ' pins are stored back (farthest) to front: the first `farther` elves
         ' are behind the ball
@@ -569,8 +579,7 @@ end sub
 sub updateRake(t as float)
     ' (BrightScript names are case-insensitive: don't call this `T`)
     tm = m.T
-    downY = 40        ' crossbar sweeps across the formation
-    leftDrop = 30
+    downY = 10        ' crossbar sweeps across the front of the formation
     total = tm.rakeDown + tm.rakeHold + tm.rakeUp
     if t < tm.rakeDown
         f = t / tm.rakeDown
@@ -584,7 +593,7 @@ sub updateRake(t as float)
         f = 0.0
     end if
     m.rake.translation = [m.rake.translation[0], m.rakeUpY + (downY - m.rakeUpY) * f]
-    m.leftRake.translation = [m.leftRake.translation[0], m.leftRakeY + leftDrop * f]
+    m.leftRake.translation = [m.leftRake.translation[0], m.leftRakeY + m.leftRakeDrop * f]
     ' Santa sinks out of sight while the rake works
     sink = t / total
     if sink > 1 then sink = 1

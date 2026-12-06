@@ -123,13 +123,16 @@ Notes:
 - Name prefix `#4` means the engine also makes a ¼-size copy at runtime (140×260 elf
   frames → 35×65 for elves far down the lane). `…RX` cast entries are mirrored copies.
 - The game screen is split in two. The left half is the long view down the icy lane from
-  behind Santa, and the right half is a close-up of the elves at the far end. The layout
-  data doesn't include the elves' standing spots (the game code computes them), so
-  `GameScene.brs` derives them from the pin-map triangle. All the tweakable numbers are in
-  `ElfPlacement()` at the top of that file.
-- Santa sits below the screen while you aim, because he'd cover the arrows. This matches
-  the original, which parks him at y=610 and moves him in code. He rises to throw and
-  sinks again while the rake resets the elves.
+  behind Santa, and the right half is a close-up of the elves at the far end. All the
+  tweakable placement numbers are in `ElfPlacement()` and `SantaStand()` at the top of
+  `GameScene.brs`.
+- Positions the original computes in code were measured from a screenshot of the original:
+  the 15 aim arrows (12 px apart, just under the centre arrow), both elf formations, and
+  Santa's aiming spot, where only his hat and head show at the bottom of the lane. He rises
+  to throw and sinks again while the rake resets the elves.
+- Sprites are drawn in the layout data's order. That's how the original hides both parked
+  rakes: the top scenery and the back wall are drawn over them. The layout data also marks
+  the top scenery as transparent, which is why the tunnel opening is black.
 - `roku/components/game/Throw.brs` has the lane perspective (fitted to the original lane
   art), the aim sweep, the ball's path, and which elves fall: direct hits, plus knock-ons
   diagonally behind. All the tuning numbers are in `Lane()`.
