@@ -9,9 +9,7 @@ end function
 
 ' ---------------------------------------------------------------------------
 ' Elf placement. The original computes these in code (they are not in the
-' layout data); these were measured from a screenshot of the original. The
-' left view's rows come from the lane geometry in Throw.brs so the ball and
-' the elves always agree.
+' layout data); these were measured from a screenshot of the original.
 ' ---------------------------------------------------------------------------
 function ElfPlacement() as object
     L = Lane()
@@ -28,31 +26,50 @@ end function
 
 ' Santa's spots. While aiming, only his hat and head peek up at the bottom of
 ' the lane, below the arrows (measured from the original). He rises to throw
-' and sinks back while the rake works.
+' and sinks back before the pinsetter runs.
 function SantaStand() as object
     return { x: 100, y: 416, aimY: 540 }
 end function
 
-' Pins, back row to front: horizontal slot in half-spacings from centre
+' Elves in the original's numbering (as the pin map's ElfMarker00..09):
+' back row right to left, then the next rows right to left, front elf last.
+' Values are horizontal slots in half-spacings from the centre.
 function PinRows() as object
-    return [[-3, -1, 1, 3], [-2, 0, 2], [-1, 1], [0]]
+    return [[3, 1, -1, -3], [2, 0, -2], [1, -1], [0]]
 end function
 
-' Timings (seconds)
+function PinRowOf() as object
+    return [0, 0, 0, 0, 1, 1, 1, 2, 2, 3]
+end function
+
+' Timings, from the original's code. Its motion runs on an engine tick it
+' asks Windows for every 20-30ms, which the coarse Windows clock stretches;
+' `step` is that tick as it plays out (the aim sweep was tuned to it).
 function Timing() as object
     return {
-        aimStep: 0.04        ' sweep moves one stop (arrow or gap) this often. The
-                             ' original asks Windows for 20ms, which its coarse
-                             ' clock stretches to roughly 30-55ms in practice
+        step: 0.04           ' one engine tick (aim sweep, ball, rake, rods)
         rise: 0.3            ' OK pressed -> Santa rises into view
         windup: 0.45         ' OK pressed -> ball leaves Santa's hand
         throwPose: 0.95      ' OK pressed -> Santa drops the follow-through pose
-        zSpeed: 1.9          ' ball speed down the lane, depth units / s
-        settle: 0.7          ' after the last elf falls
+        settle: 0.5          ' ball gone -> Santa reacts
         joy: 1.4             ' Santa celebrates a strike
-        rakeDown: 0.45
-        rakeHold: 0.2
-        rakeUp: 0.45
+        beforeLift: 1.0      ' then the pinsetter starts
+        liftPause: 0.4       ' rods hold the standing elves before lifting
+        sweepPause: 0.3      ' rake waits at the front before raking back
+        afterSweep: 0.1
+        beforeSetDown: 0.3
+    }
+end function
+
+' Pinsetter and sweeper travel, original screen px (right view; the left
+' view moves a quarter as far)
+function Machine() as object
+    return {
+        rodTravel: 336       ' rods come down 336px, 8px per tick
+        rodStep: 8
+        rodAboveHead: 84     ' rod centre sits this far above the elf's centre
+        rakeLowest: 152      ' rake comes down until its centre passes y=152
+        rakeStep: 8
     }
 end function
 
@@ -78,10 +95,7 @@ sub init()
     m.L = layout.game
     m.lane = Lane()
     m.T = Timing()
-    m.pins = Throw_Pins(m.lane)
-    ' Close-up camera: ball's ground point passes each elf row at its feet
-    place = ElfPlacement().right
-    m.closeUp = CloseUp_Fit(m.pins[9].z, m.pins[0].z, place.backFeetY + 3 * place.rowStep, place.backFeetY, Lane_ZAtY(m.lane, m.lane.closeUpEnterY), 540)
+    m.mach = Machine()
 
     buildLeftView()
     buildRightView()
@@ -128,37 +142,34 @@ sub setSantaY(cy as float)
     moveSprite(m.santa, SantaStand().x, cy)
 end sub
 
-' A ball: one Group holding a Poster for every pre-drawn size, all loaded up
+' A ball: one Group holding a Poster for every size it uses, all loaded up
 ' front. Switching size just swaps which Poster is visible; changing a
 ' Poster's image instead makes it blink while the new image loads.
-' The Group sits on the ball's ground contact point.
-function makeBall(view as object) as object
+' The Group sits on the ball's centre.
+function makeBall(view as object, sizes as object) as object
     g = view.createChild("Group")
     g.visible = false
-    posters = {}
-    for each size in Ball_Sizes()
-        info = m.assets.images[size[1]]
-        if info <> invalid
-            p = g.createChild("Poster")
-            p.width = info.w
-            p.height = info.h
-            p.translation = [-info.w / 2, -info.h]
-            p.uri = info.file
-            p.visible = false
-            posters[size[1]] = p
-        end if
+    posters = []
+    for each stem in sizes
+        info = m.assets.images[stem]
+        p = g.createChild("Poster")
+        p.width = info.w
+        p.height = info.h
+        p.translation = [-info.w / 2, -info.h / 2]
+        p.uri = info.file
+        p.visible = false
+        posters.push(p)
     end for
-    return { group: g, posters: posters, shown: "" }
+    return { group: g, posters: posters, shown: -1, layer: -1 }
 end function
 
-sub showBall(ball as object, stem as string, x as float, groundY as float)
-    if ball.shown <> stem
-        if ball.shown <> "" then ball.posters[ball.shown].visible = false
-        p = ball.posters[stem]
-        if p <> invalid then p.visible = true
-        ball.shown = stem
+sub showBall(ball as object, size as integer, x as float, y as float)
+    if ball.shown <> size
+        if ball.shown >= 0 then ball.posters[ball.shown].visible = false
+        ball.posters[size].visible = true
+        ball.shown = size
     end if
-    ball.group.translation = [x, groundY]
+    ball.group.translation = [x, y]
     ball.group.visible = true
 end sub
 
@@ -177,27 +188,35 @@ end sub
 
 ' Place a sprite at the position the original layout gives `name`.
 ' Flipped pieces use the original's pre-built "RX" copies (stem + "RX").
-function addLaid(parent as object, name as string, stem as string) as object
+function addLaid(parent as object, name as string, stem as string, scale = 1.0 as float) as object
     spot = m.L[name]
     if spot = invalid
         print "GameScene: no layout for "; name
         return invalid
     end if
-    return addSprite(parent, stem, spot.x, spot.y)
+    return addSprite(parent, stem, spot.x, spot.y, scale)
 end function
 
-' Elf built from the original's three layers: body, head, arms
+' Elf built from the original's three layers (body, head, arms), plus its
+' pinsetter rod drawn in front of it. Returns
+'   { g: Group, rod: Poster, rodDownY, rodUpY, lift }
+' The Group's translation lifts the elf (and its rod) together.
 function addElf(parent as object, x as float, feetY as float, scale as float) as object
     place = ElfPlacement()
+    mach = m.mach
     g = parent.createChild("Group")
     cy = feetY - place.feetOffset * scale
     addSprite(g, "Elf_Body0", x, cy, scale)
     addSprite(g, "Elf0", x, cy, scale)
     addSprite(g, "Elf_ArmsNothing", x, cy, scale)
-    return g
+    downY = cy - mach.rodAboveHead * scale
+    upY = downY - mach.rodTravel * scale
+    rod = addSprite(g, "OneRacker", x, upY, scale)
+    rod.visible = false
+    return { g: g, rod: rod, x: x, rodDownY: downY, rodUpY: upY, lift: mach.rodTravel * scale }
 end function
 
-' 10 elves in bowling-pin formation; returns them in pin order (see PinRows)
+' 10 elves in bowling-pin formation, in the original's numbering
 function addElfFormation(parent as object, cfg as object) as object
     elves = []
     rows = PinRows()
@@ -215,35 +234,31 @@ end function
 ' Screen construction (draw order follows the original's layout order)
 ' ---------------------------------------------------------------------------
 sub buildLeftView()
-    ' Draw order follows the original's layout order: lane, aim arrows,
-    ' little rake, then the top scenery (which hides the parked rake), then
-    ' the elves, the ball and Santa
+    ' Original draw order: lane, aim arrows, ball, elves (with their rods),
+    ' the quarter-size rake, then the top scenery - so the elves show through
+    ' the tunnel opening, and the parked rake and lifted elves are hidden
+    ' behind the scenery - then Santa
     v = m.leftView
     addLaid(v, "LeftSceneL", "LeftSceneBottom")
     addLaid(v, "LeftSceneR", "LeftSceneBottomRX")
 
-    ' Aim arrows; the extra centre arrow (xMarker) sits just above the middle
-    ' one and never lights
+    ' Aim arrows; the extra centre arrow (xMarker) sits just above the middle one
     m.arrows = []
     for i = 0 to m.lane.arrowCount - 1
         m.arrows.push(addSprite(v, "MarkerOff", Aim_ArrowX(m.lane, i), m.lane.arrowY))
     end for
     m.aimMarker = addLaid(v, "xMarker", "MarkerOff")
 
-    ' The little rake's layout spot is its lowered position (its grate would
-    ' show in the tunnel); it's parked higher, hidden behind the top scenery,
-    ' and drops to that spot during the reset
-    m.leftRake = addLaid(v, "LeftRake", "OneRacker")
-    m.leftRakeDrop = 60
-    m.leftRakeY = m.leftRake.translation[1] - m.leftRakeDrop
-    m.leftRake.translation = [m.leftRake.translation[0], m.leftRakeY]
-    addLaid(v, "LeftSceneTopL", "LeftSceneTop")
-    addLaid(v, "LeftSceneTopR", "LeftSceneTopRX")
-
+    m.ballL = makeBall(v, Ball_LeftSizes())
     m.leftElfBase = v.getChildCount()
     m.leftElves = addElfFormation(v, ElfPlacement().left)
 
-    m.ballL = makeBall(v)
+    ' The original's LeftRake is the big rake at quarter size ("#Rake.bmp")
+    m.leftRake = addLaid(v, "LeftRake", "Rake", 0.25)
+    m.leftRakeY = m.leftRake.translation[1]
+    addLaid(v, "LeftSceneTopL", "LeftSceneTop")
+    addLaid(v, "LeftSceneTopR", "LeftSceneTopRX")
+
     stand = SantaStand()
     m.santaUpY = stand.y
     m.santaDownY = stand.aimY
@@ -251,37 +266,30 @@ sub buildLeftView()
 end sub
 
 sub buildRightView()
-    ' Original order: lane, the big rake, then the back wall, which hides the
-    ' parked rake (the rake hangs at y=-170 and its crossbar would otherwise
-    ' show at the top), then the elves and the ball
+    ' Original draw order: lane, elves (with their rods) with the ball
+    ' between the rows, the big rake (in front of the elves as it sweeps),
+    ' then the back wall, which hides the parked rake and the lifted elves
     v = m.rightView
     addLaid(v, "RightSceneL", "RightSceneBottom")
     addLaid(v, "RightSceneR", "RightSceneBottomRX")
+    m.rightElfBase = v.getChildCount()
+    m.rightElves = addElfFormation(v, ElfPlacement().right)
+    m.ballR = makeBall(v, Ball_RightSizes())
     m.rake = addLaid(v, "Rake", "Rake")
     m.rakeUpY = m.rake.translation[1]
     addLaid(v, "BackWallL", "RightSceneTop")
     addLaid(v, "BackWallR", "RightSceneTopRX")
-    m.rightElfBase = v.getChildCount()
-    m.rightElves = addElfFormation(v, ElfPlacement().right)
-    m.ballR = makeBall(v)
 end sub
 
 sub buildOverlay()
     o = m.overlay
     addLaid(o, "BlackLine", "BlackLine")
 
-    ' Pin map: one dot per elf, in the same order as PinRows()
+    ' Pin map: dot ElfMarker0N is elf N
     addLaid(o, "PinsBoard", "PinsBoard")
     m.elfMarkers = []
-    rowStart = [0, 4, 7, 9]
-    rows = PinRows()
-    for r = 0 to rows.count() - 1
-        n = rows[r].count()
-        for s = 0 to n - 1
-            ' ElfMarker00 is the right-most dot of the back row
-            idx = rowStart[r] + (n - 1 - s)
-            m.elfMarkers.push(addLaid(o, "ElfMarker0" + idx.toStr(), "ElfMarkerOn"))
-        end for
+    for i = 0 to 9
+        m.elfMarkers.push(addLaid(o, "ElfMarker0" + i.toStr(), "ElfMarkerOn"))
     end for
     m.ballMarkers = [addLaid(o, "BallMarker0", "BallOn"), addLaid(o, "BallMarker1", "BallOn")]
 
@@ -346,7 +354,7 @@ end sub
 ' One preloaded SoundEffect per original sound we use
 sub buildSounds()
     m.sfx = {}
-    for each name in ["BowlDrop", "pins", "gutterball2b", "rackpins"]
+    for each name in ["BowlDrop", "pins", "GutterBall", "rackpins", "RackPins2", "gameovr"]
         info = m.assets.sounds[name]
         if info <> invalid
             s = m.top.createChild("SoundEffect")
@@ -373,16 +381,26 @@ sub showError(text as string)
 end sub
 
 ' ---------------------------------------------------------------------------
-' Game flow. One timer ticks ~30x a second; positions are computed from the
-' real elapsed time, so a slow tick never changes the result.
+' Game flow, following the original. One timer ticks ~30x a second;
+' positions come from the real elapsed time, so a slow tick never changes
+' the result.
 '
-'   aim     light sweeps across the arrows; OK locks it
-'   throw   Santa winds up and lets go
-'   roll    ball travels down the lane; elves fall as it reaches them
-'   settle  short pause, then the ball is scored
-'   joy     (strike) Santa celebrates
-'   rake    rake drops, clears the lane (and resets the elves), lifts
-'   over    game finished; OK starts a new game
+'   aim         light sweeps across the arrows; OK locks it
+'   throw       Santa rises and lets go
+'   roll        ball rolls (both views) step by step; elves fall as it passes
+'   settle      then Santa reacts
+'   joy         (strike) Santa celebrates
+'   prelift     Santa sinks; pause
+'   rodsDown    rods come down onto the elves still standing
+'   rodsHold    ...grab them
+'   rodsUp      ...and lift them out of the way
+'   rakeDown    rake comes down to the front (only if any elf fell)
+'   rakeHold
+'   rakeUp      rake goes back, clearing the fallen elves
+'   afterSweep  game over? / new rack?
+'   preSetDown
+'   setDown     rods lower the elves back into place
+'   over        game finished; OK starts a new game
 ' ---------------------------------------------------------------------------
 sub newGame(numPlayers as integer)
     m.game = Bowling_NewGame(numPlayers)
@@ -390,15 +408,25 @@ sub newGame(numPlayers as integer)
     for i = 0 to 9
         m.standing.push(true)
     end for
-    m.ballL.group.visible = false
-    m.ballR.group.visible = false
+    hideBalls()
     m.rake.translation = [m.rake.translation[0], m.rakeUpY]
     m.leftRake.translation = [m.leftRake.translation[0], m.leftRakeY]
+    for i = 0 to 9
+        resetElf(m.leftElves[i])
+        resetElf(m.rightElves[i])
+    end for
+    m.rodsRising = false
     setSprite(m.santa, "Santa1")
     setSantaY(m.santaDownY)
     refreshPins()
     refreshScoreboard(m.game.current, m.game.frame)
     startAim()
+end sub
+
+sub resetElf(e as object)
+    e.g.translation = [0, 0]
+    moveSprite(e.rod, e.x, e.rodUpY)
+    e.rod.visible = false
 end sub
 
 sub enterState(name as string)
@@ -410,6 +438,11 @@ function stateTime() as float
     return m.clock.TotalMilliseconds() / 1000.0 - m.stateStart
 end function
 
+' Whole engine ticks elapsed in the current state
+function ticks(t as float) as integer
+    return Int(t / m.T.step)
+end function
+
 sub startAim()
     m.aimState = 0   ' sweep starts at the left arrow
     m.aimShown = ""
@@ -417,12 +450,11 @@ sub startAim()
 end sub
 
 ' Ping-pong over the sweep stops, starting at the left arrow going right
-' (as the original does).
-' Returns { state, rising }: the stop (arrow or gap) and the sweep direction.
+' (as the original does). Returns { state, rising }.
 function aimStateAt(t as float) as object
     n = Aim_StateCount(m.lane)
     period = 2 * (n - 1)
-    p = Int(t / m.T.aimStep) mod period
+    p = ticks(t) mod period
     rising = true
     if p > n - 1
         p = period - p
@@ -453,23 +485,24 @@ sub throwBall(forceState = -1 as integer)
     m.aimState = aimStateAt(stateTime()).state
     if forceState >= 0 then m.aimState = forceState
     showAim(m.aimState)
-    wobble = (Rnd(0) * 2 - 1) * m.lane.jitter
-    m.plan = Throw_Plan(m.lane, m.aimState, wobble)
-    m.falls = Throw_Resolve(m.lane, m.plan, m.standing)
+    ' The original decides which elves fall as soon as the ball is thrown
+    m.falls = Knock_Resolve(m.aimState, m.standing, Rnd(3) - 1)
+    m.roll = Ball_Simulate(m.aimState)
+    m.rollShown = -1
+    m.fallen = 0
     for each f in m.falls
-        f.time = (f.z - 1) / m.T.zSpeed + f.delay
-        f.done = false
+        if f then m.fallen = m.fallen + 1
     end for
-    m.firstHit = true
-    m.gutterPlayed = false
     m.bowler = m.game.current
     m.bowlFrame = m.game.frame
+    m.rodsRising = false
     setSprite(m.santa, "Santa1")
     enterState("throw")
 end sub
 
 sub onTick()
     t = stateTime()
+    if m.rodsRising then updateRisingRods()
     if m.state = "aim"
         showAim(aimStateAt(t).state)
     else if m.state = "throw"
@@ -480,89 +513,110 @@ sub onTick()
         if t >= m.T.windup
             playSound("BowlDrop")
             enterState("roll")
-            updateBall(1.0)
+            m.rollStart = m.clock.TotalMilliseconds() / 1000.0
         end if
     else if m.state = "roll"
         if t >= m.T.throwPose - m.T.windup then setSprite(m.santa, "Santa1")
-        z = 1 + t * m.T.zSpeed
-        updateBall(z)
-        allDone = true
-        for each f in m.falls
-            if not f.done
-                if t >= f.time
-                    knockDown(f.pin)
-                    f.done = true
-                else
-                    allDone = false
-                end if
-            end if
-        end for
-        if z >= m.lane.endZ and allDone
-            m.ballL.group.visible = false
-            m.ballR.group.visible = false
-            enterState("settle")
-        end if
+        n = ticks(t)
+        while m.rollShown < n and m.rollShown < m.roll.count() - 1
+            m.rollShown = m.rollShown + 1
+            showRollStep(m.roll[m.rollShown])
+        end while
+        if n >= m.roll.count() then endRoll()
     else if m.state = "settle"
-        if t >= m.T.settle then scoreBall()
+        if t >= m.T.settle
+            if m.lastResult.strike
+                setSprite(m.santa, "SantaJoy")
+                enterState("joy")
+            else
+                enterState("prelift")
+            end if
+        end if
     else if m.state = "joy"
         if t >= m.T.joy
             setSprite(m.santa, "Santa1")
-            startRake()
+            enterState("prelift")
         end if
-    else if m.state = "rake"
-        updateRake(t)
+    else if m.state = "prelift"
+        f = t / m.T.beforeLift
+        if f > 1 then f = 1
+        setSantaY(m.santaUpY + (m.santaDownY - m.santaUpY) * f)
+        if t >= m.T.beforeLift then startLift()
+    else if m.state = "rodsDown"
+        moved = moveRods(t, m.liftSet, true)
+        if moved then enterState("rodsHold")
+    else if m.state = "rodsHold"
+        if t >= m.T.liftPause
+            playSound("rackpins")
+            enterState("rodsUp")
+        end if
+    else if m.state = "rodsUp"
+        if liftElves(t, m.liftSet, true) then startSweep()
+    else if m.state = "rakeDown"
+        if moveRake(t, true) then enterState("rakeHold")
+    else if m.state = "rakeHold"
+        if t >= m.T.sweepPause then enterState("rakeUp")
+    else if m.state = "rakeUp"
+        if moveRake(t, false) then enterState("afterSweep")
+    else if m.state = "afterSweep"
+        if t >= m.T.afterSweep then afterSweep()
+    else if m.state = "preSetDown"
+        if t >= m.T.beforeSetDown then startSetDown()
+    else if m.state = "setDown"
+        if liftElves(t, m.setSet, false) then finishSetDown()
     end if
 end sub
 
-' Position both balls for depth z
-sub updateBall(z as float)
-    L = m.lane
-    if z >= L.endZ
-        m.ballL.group.visible = false
-        m.ballR.group.visible = false
-        return
-    end if
-    x = Throw_X(L, m.plan, z)
-    if not m.gutterPlayed and Throw_InGutter(m.plan, z)
-        m.gutterPlayed = true
-        playSound("gutterball2b")
-    end if
+' ---------------------------------------------------------------------------
+' The roll
+' ---------------------------------------------------------------------------
+sub hideBalls()
+    m.ballL.group.visible = false
+    m.ballR.group.visible = false
+end sub
 
-    ' Left view: long shot down the lane
-    s = Lane_Screen(L, x, z)
-    showBall(m.ballL, Ball_Sprite(L.ballSize * s.halfW), s.x, s.y)
-    placeAmongElves(m.leftView, m.ballL.group, m.leftElfBase, z, 1)   ' Santa stays on top
-
-    ' Right view: the close-up only shows the end of the lane, so the ball
-    ' rolls in from the bottom just as the left view's ball nears the elves
-    cam = m.closeUp
-    if z >= cam.enterZ
+sub showRollStep(st as object)
+    if st.newGutter then playSound("BowlDrop")
+    showBall(m.ballL, st.size, st.x, st.y)
+    layer = 4
+    if st.rightOn
+        showBall(m.ballR, st.rsize, st.rx, st.ry)
+        ' close-up: the ball goes behind each elf row once it's past its feet
         place = ElfPlacement().right
-        pxPerLane = (place.spacing / 2) / L.pinStep
-        size = CloseUp_BallSize(cam, z, 56)
-        showBall(m.ballR, Ball_Sprite(size), place.cx + x * pxPerLane, CloseUp_Y(cam, z))
-        placeAmongElves(m.rightView, m.ballR.group, m.rightElfBase, z, 0)
-    else
-        m.ballR.group.visible = false
+        for r = 0 to 3
+            if place.backFeetY + r * place.rowStep >= st.ry
+                layer = r
+                exit for
+            end if
+        end for
     end if
+    setBallLayer(layer)
 end sub
 
-' Keep the ball drawn behind elves nearer the viewer and in front of the
-' rest. Before it reaches the elves it goes above everything except the last
-' `keepOnTop` sprites (Santa, in the left view).
-sub placeAmongElves(view as object, ball as object, elfBase as integer, z as float, keepOnTop as integer)
-    farther = 0
-    for each p in m.pins
-        if p.z > z then farther = farther + 1
-    end for
-    ' index among the other children (the ball itself not counted)
-    if farther = 10
-        want = view.getChildCount() - 1 - keepOnTop
+' Ball drawn behind elf rows layer..3 (layer 4: in front of all). The
+' original keeps five ball sprites per view: in the close-up they sit between
+' the elf rows; in the left view four sit behind all the elves and the fifth
+' in front of everything but Santa.
+sub setBallLayer(layer as integer)
+    if layer = m.ballL.layer then return
+    m.ballL.layer = layer
+    m.ballR.layer = layer
+    rowStart = [0, 4, 7, 9, 10]
+    if layer = 4
+        placeBall(m.leftView, m.ballL.group, m.leftView.getChildCount() - 2)
     else
-        ' pins are stored back (farthest) to front: the first `farther` elves
-        ' are behind the ball
-        want = elfBase + farther
+        placeBall(m.leftView, m.ballL.group, m.leftElfBase - 1)
     end if
+    placeBall(m.rightView, m.ballR.group, m.rightElfBase + rowStart[layer])
+    ' elves the ball has now reached go down
+    rowOf = PinRowOf()
+    for i = 0 to 9
+        if m.falls[i] and rowOf[i] >= layer and m.standing[i] then knockDown(i)
+    end for
+end sub
+
+' Move the ball to position `want` among the view's other children
+sub placeBall(view as object, ball as object, want as integer)
     current = -1
     for i = 0 to view.getChildCount() - 1
         if view.getChild(i).isSameNode(ball)
@@ -576,86 +630,165 @@ sub placeAmongElves(view as object, ball as object, elfBase as integer, z as flo
     end if
 end sub
 
-sub knockDown(pin as integer)
-    if not m.standing[pin] then return
-    m.standing[pin] = false
-    if m.firstHit
-        m.firstHit = false
-        playSound("pins")
-    end if
-    refreshPins()
+sub knockDown(i as integer)
+    if not m.standing[i] then return
+    m.standing[i] = false
+    m.leftElves[i].g.visible = false
+    m.rightElves[i].g.visible = false
+    setSprite(m.elfMarkers[i], "ElfMarker")
 end sub
 
-sub scoreBall()
-    knocked = 0
-    for each f in m.falls
-        knocked = knocked + 1
+sub endRoll()
+    hideBalls()
+    for i = 0 to 9
+        if m.falls[i] then knockDown(i)
     end for
-    result = Bowling_Roll(m.game, knocked)
+    if m.fallen > 0 then playSound("pins") else playSound("GutterBall")
+    result = Bowling_Roll(m.game, m.fallen)
+    ' all ten in one ball can only happen from a full rack: a strike
+    result.strike = (m.fallen = 10)
     m.lastResult = result
     if result.gameOver
         refreshScoreboard(m.bowler, -1)
     else
         refreshScoreboard(m.bowler, m.bowlFrame)
     end if
-    ' all ten in one ball can only happen from a full rack: a strike
-    if knocked = 10
-        setSprite(m.santa, "SantaJoy")
-        enterState("joy")
-    else
-        startRake()
-    end if
+    refreshBallMarkers()
+    enterState("settle")
 end sub
 
-sub startRake()
+' ---------------------------------------------------------------------------
+' Pinsetter and sweeper
+' ---------------------------------------------------------------------------
+
+' Lift the elves still standing, if any; otherwise straight to the sweep
+sub startLift()
+    setSantaY(m.santaDownY)
+    m.liftSet = []
+    for i = 0 to 9
+        if m.standing[i] then m.liftSet.push(i)
+    end for
+    if m.liftSet.count() = 0
+        startSweep()
+        return
+    end if
+    for each i in m.liftSet
+        for each e in [m.leftElves[i], m.rightElves[i]]
+            moveSprite(e.rod, e.x, e.rodUpY)
+            e.rod.visible = true
+        end for
+    end for
     playSound("rackpins")
-    m.rakeReset = false
-    enterState("rake")
+    enterState("rodsDown")
 end sub
 
-' Rake drops over the elves, clears the lane (or sets a fresh rack), lifts
-sub updateRake(t as float)
-    ' (BrightScript names are case-insensitive: don't call this `T`)
-    tm = m.T
-    downY = 10        ' crossbar sweeps across the front of the formation
-    total = tm.rakeDown + tm.rakeHold + tm.rakeUp
-    if t < tm.rakeDown
-        f = t / tm.rakeDown
-    else if t < tm.rakeDown + tm.rakeHold
-        f = 1.0
-        if not m.rakeReset then rakeClears()
-    else if t < total
-        if not m.rakeReset then rakeClears()
-        f = 1.0 - (t - tm.rakeDown - tm.rakeHold) / tm.rakeUp
+' Rods for elves `set` move down (or back up); true when done
+function moveRods(t as float, set as object, down as boolean) as boolean
+    mach = m.mach
+    off = ticks(t) * mach.rodStep
+    if off > mach.rodTravel then off = mach.rodTravel
+    f = off / mach.rodTravel
+    if not down then f = 1 - f
+    for each i in set
+        for each e in [m.leftElves[i], m.rightElves[i]]
+            moveSprite(e.rod, e.x, e.rodUpY + (e.rodDownY - e.rodUpY) * f)
+        end for
+    end for
+    return off >= mach.rodTravel
+end function
+
+' Elves `set` (with their rods) rise out of view (up) or come back down;
+' true when done
+function liftElves(t as float, set as object, up as boolean) as boolean
+    mach = m.mach
+    off = ticks(t) * mach.rodStep
+    if off > mach.rodTravel then off = mach.rodTravel
+    f = off / mach.rodTravel
+    if not up then f = 1 - f
+    for each i in set
+        for each e in [m.leftElves[i], m.rightElves[i]]
+            e.g.translation = [0, -e.lift * f]
+        end for
+    end for
+    return off >= mach.rodTravel
+end function
+
+' The rake only runs if any elf fell
+sub startSweep()
+    if m.fallen > 0
+        enterState("rakeDown")
     else
-        f = 0.0
-    end if
-    m.rake.translation = [m.rake.translation[0], m.rakeUpY + (downY - m.rakeUpY) * f]
-    m.leftRake.translation = [m.leftRake.translation[0], m.leftRakeY + m.leftRakeDrop * f]
-    ' Santa sinks out of sight while the rake works
-    sink = t / total
-    if sink > 1 then sink = 1
-    setSantaY(m.santaUpY + (m.santaDownY - m.santaUpY) * sink)
-    if t >= total
-        if not m.rakeReset then rakeClears()
-        m.rake.translation = [m.rake.translation[0], m.rakeUpY]
-        if m.lastResult.gameOver
-            enterState("over")
-        else
-            refreshScoreboard(m.game.current, m.game.frame)
-            startAim()
-        end if
+        enterState("afterSweep")
     end if
 end sub
 
-sub rakeClears()
-    m.rakeReset = true
-    if m.lastResult.resetPins and not m.lastResult.gameOver
+' Rake down to the front (or back up); the left view's quarter-size rake
+' moves a quarter as far. True when done.
+function moveRake(t as float, down as boolean) as boolean
+    mach = m.mach
+    travel = mach.rakeLowest - m.L.Rake.y
+    off = ticks(t) * mach.rakeStep
+    done = off >= travel
+    if done then off = travel
+    if not down then off = travel - off
+    m.rake.translation = [m.rake.translation[0], m.rakeUpY + off]
+    m.leftRake.translation = [m.leftRake.translation[0], m.leftRakeY + off / 4]
+    return done
+end function
+
+sub afterSweep()
+    r = m.lastResult
+    if r.gameOver
+        playSound("gameovr")
+        enterState("over")
+        return
+    end if
+    if r.resetPins
         for i = 0 to 9
             m.standing[i] = true
         end for
     end if
+    enterState("preSetDown")
+end sub
+
+' Rods bring the elves down into place: the survivors, or a fresh rack
+sub startSetDown()
+    m.setSet = []
+    for i = 0 to 9
+        for each e in [m.leftElves[i], m.rightElves[i]]
+            if m.standing[i]
+                e.g.translation = [0, -e.lift]
+                e.g.visible = true
+                moveSprite(e.rod, e.x, e.rodDownY)
+                e.rod.visible = true
+            else
+                e.g.visible = false
+            end if
+        end for
+        if m.standing[i] then m.setSet.push(i)
+    end for
+    playSound("RackPins2")
+    enterState("setDown")
+end sub
+
+' Elves are down: rods let go and go back up while the next aim starts
+sub finishSetDown()
     refreshPins()
+    refreshScoreboard(m.game.current, m.game.frame)
+    m.rodsRising = true
+    m.rodsRiseStart = m.clock.TotalMilliseconds() / 1000.0
+    startAim()
+end sub
+
+sub updateRisingRods()
+    t = m.clock.TotalMilliseconds() / 1000.0 - m.rodsRiseStart
+    if moveRods(t, m.setSet, false)
+        m.rodsRising = false
+        for each i in m.setSet
+            m.leftElves[i].rod.visible = false
+            m.rightElves[i].rod.visible = false
+        end for
+    end if
 end sub
 
 ' ---------------------------------------------------------------------------
@@ -664,10 +797,14 @@ end sub
 sub refreshPins()
     for i = 0 to 9
         up = m.standing[i]
-        m.leftElves[i].visible = up
-        m.rightElves[i].visible = up
+        m.leftElves[i].g.visible = up
+        m.rightElves[i].g.visible = up
         if up then setSprite(m.elfMarkers[i], "ElfMarkerOn") else setSprite(m.elfMarkers[i], "ElfMarker")
     end for
+    refreshBallMarkers()
+end sub
+
+sub refreshBallMarkers()
     left = 2 - m.game.ball
     if m.game.frame = 9 then left = 3 - m.game.ball
     for b = 0 to 1

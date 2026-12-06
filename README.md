@@ -15,7 +15,7 @@ written in BrightScript + SceneGraph and built around the game's original art an
 |---|---|---|
 | 1 | Asset extraction + build/sideload pipeline + asset browser | ✅ |
 | 2 | Lane screen laid out from the original layout data + multiplayer-ready scoring | ✅ |
-| 3 | Aim sweep, throw, ball roll, elves knocked down, rake reset | ✅ |
+| 3 | Aim sweep, throw, ball roll, knock-down, pinsetter and sweeper, all taken from the original's code | ✅ |
 | 4 | Elf fall animations, reactions, voices & taunts | ⏳ |
 | 5 | Scoring, title screen, menus | ⏳ |
 | 6 | Multiplayer (see below) | ⏳ |
@@ -133,9 +133,14 @@ Notes:
 - Sprites are drawn in the layout data's order. That's how the original hides both parked
   rakes: the top scenery and the back wall are drawn over them. The layout data also marks
   the top scenery as transparent, which is why the tunnel opening is black.
-- `roku/components/game/Throw.brs` has the lane perspective (fitted to the original lane
-  art), the aim sweep, the ball's path, and which elves fall: direct hits, plus knock-ons
-  diagonally behind. All the tuning numbers are in `Lane()`.
+- The gameplay is reproduced from the original's code, which was disassembled with
+  `tools/reverse/rx.py`; [`tools/reverse/NOTES.md`](tools/reverse/NOTES.md) has the
+  details and addresses.
+  - **Which elves fall:** comes from the original's own table, decided at the moment of
+    the throw.
+  - **The ball:** moves step by step exactly as the original's does.
+  - **After each ball:** the rods lift the elves still standing, the rake sweeps away the
+    fallen ones (in both views), and the rods set the elves back down.
 - The original's sounds are mostly 8-bit 11 kHz mono. The build converts them to 16-bit
   44.1 kHz PCM WAV for Roku's `SoundEffect` node.
 
@@ -153,8 +158,9 @@ roku/                 the Roku app (zipped as-is)
   layout.json         (generated) original sprite positions per screen
 tests/
   scoring_test.brs    off-device scoring tests
-  throw_test.brs      off-device aim / ball path / knock-down tests
+  throw_test.brs      off-device aim / ball roll / knock-down tests
 tools/
+  reverse/            disassembly helper + notes on the original's logic
   extract_assets.py   exe -> PNG/WAV
   build.py            extract, zip, sideload
 build/extracted/      (generated) untouched originals + raw CASTS/PARMS

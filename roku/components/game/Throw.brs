@@ -1,70 +1,48 @@
 ' ---------------------------------------------------------------------------
-' Throw maths: aim sweep, the ball's path down the lane, and which elves fall.
-' Pure logic (no SceneGraph), unit-tested off-device in tests/throw_test.brs.
+' Throw logic, reproduced from the original game's code (elfbowl.exe; see
+' tools/reverse/NOTES.md for the addresses). Pure logic, no SceneGraph, so
+' it's unit-tested off-device in tests/throw_test.brs.
 '
-' "Lane units": 0 = middle of the lane, +-1 = the lane edges (gutters beyond).
-' Depth is `z`: 1 where the ball enters at the bottom of the screen, growing
-' down the lane. Screen y in the left view = horizonY + (startY - horizonY) / z,
-' which matches the perspective of the original lane art (its half-width is
-' slope * (y - horizonY) on the 640x480 screen).
+' Coordinates are the original 640x480 screen. Integer maths follows the
+' original (C division truncates toward zero: Idiv below).
+'
+' Elf (pin) numbering is the original's, matching the pin map dots
+' ElfMarker00..09: 0-3 back row right to left, 4-6 next row right to left,
+' 7-8 right to left, 9 the front elf.
 ' ---------------------------------------------------------------------------
 
+' Layout of things the original places in code (not in the layout data)
 function Lane() as object
     return {
-        horizonY: 160.6      ' where the lane edges would meet
-        slope: 0.52          ' lane half-width in px per px below the horizon
-        startY: 510.0        ' ball enters here (layout.json LeftBall y)
         cx: 160.0            ' lane centre x in the left view
-        endZ: 6.2            ' the ball is gone into the tunnel after this
-        closeUpEnterY: 260.0 ' the ball rolls into the close-up (right view) when
-                             ' the left view's ball reaches this y, just short
-                             ' of the elves
 
-        ' Aim arrows: a row across the lane just under the centre "xMarker".
-        ' Measured from a screenshot of the original: 15 arrows, 12px apart.
-        arrowY: 386.0
+        ' Aim arrows: Marker00 at (76, 385), each 12px further right
+        arrowY: 385.0
         arrowCount: 15
         arrowSpacing: 12.0
-        reach: 0.95          ' outermost arrow aims this far out (lane units) at the elves
 
-        ' Elf formation in the left view (measured from the original): feet y
-        ' of the back row and the step between rows
+        ' Elf formation in the left view (measured from the original): feet
+        ' y of the back row and the step between rows
         backRowY: 225.5
         rowStepY: 7.0
-        pinStep: 0.21        ' lane units between neighbouring slots (half-spacings)
-
-        ballSize: 0.4        ' ball diameter, lane units
-        hitRadius: 0.31      ' ball centre within this of an elf = direct hit
-        knockTol: 0.12       ' how close behind-diagonal an elf must be to get knocked
-        chance: 0.7          ' chance a falling elf takes down one behind it
-        jitter: 0.04         ' random wobble on each throw, lane units
     }
 end function
 
-function Lane_ZAtY(L as object, y as float) as float
-    return (L.startY - L.horizonY) / (y - L.horizonY)
+' C-style integer division (truncates toward zero)
+function Idiv(a as integer, b as integer) as integer
+    return Fix(a / b)
 end function
 
-function Lane_YAtZ(L as object, z as float) as float
-    return L.horizonY + (L.startY - L.horizonY) / z
-end function
-
-function Lane_HalfW(L as object, y as float) as float
-    return L.slope * (y - L.horizonY)
-end function
-
-' Left-view screen point for lane position x at depth z
-function Lane_Screen(L as object, x as float, z as float) as object
-    y = Lane_YAtZ(L, z)
-    return { x: L.cx + x * Lane_HalfW(L, y), y: y, halfW: Lane_HalfW(L, y) }
+' x on the line (x1,y1)-(x2,y2) at height y, computed as the original does
+function LineX(y as integer, x1 as integer, y1 as integer, x2 as integer, y2 as integer) as integer
+    pct = Idiv((y - y1) * 100, y2 - y1)
+    return x1 + Idiv((x2 - x1) * pct, 100)
 end function
 
 ' ---------------------------------------------------------------------------
-' Aim sweep: 2N-1 stops, on each arrow and between each pair. Matches the
-' original's code: a position 0..1400 (arrow i at 100*i) moves 50 per tick
-' and bounces at the ends; stop = position / 50. Each arrow shows yellow at
-' distance 0, half-lit at distance 50, off otherwise - so during the sweep
-' you see arrow, half-lit pair, next arrow, and so on.
+' Aim sweep. Position 0..1400 (arrow i at 100*i) moves 50 per tick and
+' bounces at the ends, starting from the left; the stop is position / 50.
+' Each arrow is yellow at distance 0, half-lit at 50, off otherwise.
 ' ---------------------------------------------------------------------------
 function Aim_StateCount(L as object) as integer
     return 2 * L.arrowCount - 1
@@ -78,167 +56,193 @@ function Aim_Lit(L as object, state as integer) as object
     return [a, a + 1]
 end function
 
-' Arrow centre x in the left view
 function Aim_ArrowX(L as object, index as integer) as float
     return L.cx + (index - (L.arrowCount - 1) / 2) * L.arrowSpacing
 end function
 
+' The aim the ball uses: -50 (far left) .. +50 (far right)
+function Aim_Value(state as integer) as integer
+    return Idiv(state * 50, 14) - 50
+end function
+
 ' ---------------------------------------------------------------------------
-' Ball path: a straight line in lane space that crosses the arrow row at the
-' aimed spot and reaches the elves at a proportional offset (centre = head-on,
-' outermost stops = gutter). x(z) = x0 + (z - 1) * dx
+' Which elves fall. Decided as soon as the ball is thrown, from a table:
+' only stops 9..19 can touch an elf; stops right of centre use the left
+' side's rows, mirrored. A random variant (0-2) picks one of three rows.
+'
+' Each elf's rule is a bit mask:
+'   &h400              the ball hits this elf
+'   bit j (0-9)        falls if elf j fell on this ball ...
+'   bit 16+k           ... unless elf k is still standing
+' Applied front elf to back, up to 3 passes until nothing changes.
 ' ---------------------------------------------------------------------------
-function Throw_Plan(L as object, state as integer, wobble as float) as object
-    half = (L.arrowCount - 1) / 2
-    c = state / 2 - half                 ' arrows from centre, -half..half
-    a = c * L.arrowSpacing / Lane_HalfW(L, L.arrowY)
-    target = c / half * L.reach + wobble
-    zA = Lane_ZAtY(L, L.arrowY)
-    zF = Lane_ZAtY(L, Throw_RowY(L, 3))
-    dx = (target - a) / (zF - zA)
-    x0 = a - (zA - 1) * dx
-    plan = { x0: x0, dx: dx, gutterZ: invalid, gutterSide: 0 }
-    ' where (if anywhere) the ball drops into a gutter
-    for each side in [1, -1]
-        if dx * side > 0.0001
-            z = 1 + (side * 1.0 - x0) / dx
-            if z >= 1 and z < L.endZ and (plan.gutterZ = invalid or z < plan.gutterZ)
-                plan.gutterZ = z
-                plan.gutterSide = side
-            end if
-        end if
+function Knock_Table() as object
+    return [
+        [&h0, &h0, &h0, &h400, &h0, &h0, &h0, &h0, &h0, &h0],                      ' stop 9, variant 0
+        [&h60008, &h0, &h0, &h400, &h0, &h0, &h0, &h0, &h0, &h0],                  ' stop 9, variant 1
+        [&h60008, &h0, &h0, &h400, &h0, &h0, &h0, &h0, &h0, &h0],                  ' stop 9, variant 2
+        [&h0, &h0, &h40, &h400, &h0, &h0, &h400, &h0, &h0, &h0],                   ' stop 10, variant 0
+        [&h0, &h40, &h40, &h400, &h0, &h0, &h400, &h0, &h0, &h0],                  ' stop 10, variant 1
+        [&h200040, &h200040, &h0, &h400, &h0, &h0, &h400, &h0, &h0, &h0],          ' stop 10, variant 2
+        [&h0, &h120, &h400, &h40, &h0, &h100, &h400, &h0, &h400, &h0],             ' stop 11, variant 0
+        [&h10, &h0, &h400, &h40, &h100, &h100, &h400, &h0, &h400, &h0],            ' stop 11, variant 1
+        [&h10, &h20, &h400, &h40, &h100, &h100, &h400, &h0, &h400, &h0],           ' stop 11, variant 2
+        [&h0, &h0, &h400, &h40, &h0, &h400, &h400, &h0, &h400, &h400],             ' stop 12, variant 0
+        [&h0, &hA0, &h400, &h40, &h0, &h400, &h400, &h200, &h400, &h400],          ' stop 12, variant 1
+        [&h0, &h20, &h400, &h40, &h0, &h400, &h400, &h0, &h400, &h400],            ' stop 12, variant 2
+        [&h290, &h20, &h400, &h140, &h280, &h400, &h100, &h200, &h400, &h400],     ' stop 13, variant 0
+        [&h290, &h20, &h400, &h140, &h280, &h400, &h100, &h200, &h400, &h400],     ' stop 13, variant 1
+        [&h290, &h20, &h400, &h140, &h280, &h400, &h100, &h200, &h400, &h400],     ' stop 13, variant 2
+        [&h0, &h400, &h400, &h0, &h80, &h400, &h100, &h400, &h400, &h400],         ' stop 14, variant 0
+        [&h0, &h400, &h400, &h0, &h0, &h400, &h100, &h400, &h400, &h400],          ' stop 14, variant 1
+        [&h0, &h400, &h400, &h0, &h80, &h400, &h0, &h400, &h400, &h400]            ' stop 14, variant 2
+    ]
+end function
+
+' Left-right mirror of the elf numbering
+function Knock_Mirror() as object
+    return [3, 2, 1, 0, 6, 5, 4, 8, 7, 9]
+end function
+
+function Bit(n as integer) as integer
+    v = 1
+    for i = 1 to n
+        v = v * 2
     end for
-    if Abs(x0) >= 1
-        plan.gutterZ = 1.0
-        plan.gutterSide = Sgn(x0)
-    end if
-    return plan
+    return v
 end function
 
-' Ball lane position at depth z (rides the gutter once it's in)
-function Throw_X(L as object, plan as object, z as float) as float
-    if plan.gutterZ <> invalid and z >= plan.gutterZ then return plan.gutterSide * 1.12
-    return plan.x0 + (z - 1) * plan.dx
-end function
-
-function Throw_InGutter(plan as object, z as float) as boolean
-    return plan.gutterZ <> invalid and z >= plan.gutterZ
-end function
-
-' Feet y of a formation row in the left view (0 = back row, 3 = front)
-function Throw_RowY(L as object, row as integer) as float
-    return L.backRowY + row * L.rowStepY
-end function
-
-' The 10 elves in pin order (back row to front, matching PinRows()):
-' lane x, depth z and row
-function Throw_Pins(L as object) as object
-    rows = [[-3, -1, 1, 3], [-2, 0, 2], [-1, 1], [0]]
-    pins = []
-    for r = 0 to 3
-        for each slot in rows[r]
-            pins.push({ x: slot * L.pinStep, z: Lane_ZAtY(L, Throw_RowY(L, r)), row: r })
-        end for
-    end for
-    return pins
-end function
-
-' Which standing elves fall, and when. Returns an array of
-'   { pin, z, delay, direct }   (z = where the ball is when it starts;
-'                                delay = extra seconds for knock-on falls)
-' `standing` is an array of 10 booleans. Randomness: L.chance per knock-on.
-function Throw_Resolve(L as object, plan as object, standing as object) as object
-    pins = Throw_Pins(L)
-    down = []
-    for i = 0 to 9
-        down.push(false)
-    end for
+' `standing`: 10 booleans (original numbering). `variant`: 0-2 (the original
+' rolls rand() mod 3). Returns 10 booleans: true = this elf falls.
+function Knock_Resolve(state as integer, standing as object, variant as integer) as object
     falls = []
-
-    ' Direct hits: the ball's centre passes within hitRadius of an elf
-    for i = 9 to 0 step -1   ' front to back
-        p = pins[i]
-        if standing[i] and not Throw_InGutter(plan, p.z)
-            xb = Throw_X(L, plan, p.z)
-            if Abs(p.x - xb) < L.hitRadius
-                down[i] = true
-                falls.push({ pin: i, z: p.z, delay: 0.0, direct: true, push: p.x - xb })
-            end if
-        end if
+    work = []
+    for i = 0 to 9
+        falls.push(false)
+        work.push(standing[i])
     end for
+    if state < 9 or state > 19 then return falls
 
-    ' Knock-ons: a falling elf is pushed away from the ball's line and can
-    ' take out elves diagonally behind it
-    q = 0
-    while q < falls.count()
-        f = falls[q]
-        p = pins[f.pin]
-        if f.push > 0.02
-            dir = 1
-        else if f.push < -0.02
-            dir = -1
-        else if Rnd(0) < 0.5
-            dir = -1
-        else
-            dir = 1
-        end if
-        for j = 0 to 9
-            b = pins[j]
-            rowsBack = p.row - b.row
-            if standing[j] and not down[j] and rowsBack >= 1 and rowsBack <= 2
-                aimX = p.x + dir * L.pinStep * rowsBack
-                if Abs(b.x - aimX) < L.knockTol and Rnd(0) <= L.chance
-                    down[j] = true
-                    falls.push({ pin: j, z: b.z, delay: f.delay + 0.12 * rowsBack, direct: false, push: dir * 1.0 })
+    mirrored = state > 14
+    if mirrored then idx = 19 - state else idx = state - 9
+    rules = Knock_Table()[idx * 3 + variant]
+    mir = Knock_Mirror()
+
+    count = 0
+    for pass = 1 to 3
+        before = count
+        for i = 9 to 0 step -1
+            if mirrored then P = mir[i] else P = i
+            if work[P]
+                mask = rules[i]
+                knock = (mask and &h400) <> 0
+                j = 0
+                while not knock and j < 10
+                    if mirrored then Jp = mir[j] else Jp = j
+                    if (mask and Bit(j)) <> 0 and standing[Jp] and not work[Jp]
+                        blocked = false
+                        for k = 0 to 9
+                            if mirrored then Kp = mir[k] else Kp = k
+                            if work[Kp] and (mask and Bit(16 + k)) <> 0 then blocked = true
+                        end for
+                        if not blocked then knock = true
+                    end if
+                    j = j + 1
+                end while
+                if knock
+                    work[P] = false
+                    falls[P] = true
+                    count = count + 1
                 end if
             end if
         end for
-        q = q + 1
-    end while
+        if count = before then exit for
+    end for
     return falls
 end function
 
-' The original's pre-drawn ball sizes: [diameter px, image]
-function Ball_Sizes() as object
-    return [[14, "Ball-10"], [16, "Ball00"], [18, "Ball10"], [20, "Ball20"], [22, "Ball30"], [24, "Ball40"], [28, "Ball50"], [32, "Ball60"], [38, "Ball70"], [42, "Ball80"], [48, "Ball90"], [56, "Ball100"], [68, "Ball110"], [80, "Ball120"]]
-end function
-
-' Ball sprite for a diameter in pixels
-function Ball_Sprite(diameter as float) as string
-    sizes = Ball_Sizes()
-    best = sizes[0]
-    for each s in sizes
-        if Abs(s[0] - diameter) < Abs(best[0] - diameter) then best = s
-    end for
-    return best[1]
-end function
-
 ' ---------------------------------------------------------------------------
-' Close-up (right view) camera. It sits near the elves, so it has its own
-' perspective: ground y = H + K / (z - c). Fitted so the ball's ground point
-' passes the front and back elf rows at their feet, and comes up from the
-' bottom (enterY) at enterZ.
+' The ball's roll, step by step (one step = one engine tick; the original
+' asks for 20ms). Returns an array of steps:
+'   { x, y, size, gutter, newGutter, rightOn, rx, ry, rsize }
+' Left view: starts at (160, 500) and moves up (16 - size) px per step, the
+' size frame growing (ball shrinking) at depth thresholds. x follows the aim.
+' Once it reaches y <= 266 the close-up ball is placed from it: the left
+' ball's progress over y 266..212 maps to close-up y 530..168, and its
+' position across the left lane maps across the close-up lane.
+' The roll ends when y drops below 212.
 ' ---------------------------------------------------------------------------
-function CloseUp_Fit(zFront as float, zBack as float, frontY as float, backY as float, enterZ as float, enterY as float) as object
-    lo = 0.0
-    hi = enterZ - 0.001
-    for i = 1 to 60
-        c = (lo + hi) / 2
-        K = (frontY - backY) / (1 / (zFront - c) - 1 / (zBack - c))
-        H = frontY - K / (zFront - c)
-        if H + K / (enterZ - c) < enterY then lo = c else hi = c
-    end for
-    c = (lo + hi) / 2
-    K = (frontY - backY) / (1 / (zFront - c) - 1 / (zBack - c))
-    return { c: c, H: frontY - K / (zFront - c), K: K, zFront: zFront, enterZ: enterZ }
+function Ball_LeftSizes() as object
+    return ["Ball100", "Ball90", "Ball80", "Ball70", "Ball60", "Ball50", "Ball40", "Ball30", "Ball20", "Ball10", "Ball00", "Ball-10"]
 end function
 
-function CloseUp_Y(cam as object, z as float) as float
-    return cam.H + cam.K / (z - cam.c)
+function Ball_RightSizes() as object
+    return ["Ball120", "Ball110", "Ball100", "Ball90"]
 end function
 
-' Ball diameter in the close-up. The original draws every elf row the same
-' size, so the ball shrinks only gently with distance.
-function CloseUp_BallSize(cam as object, z as float, frontSize as float) as float
-    return frontSize * ((cam.zFront - cam.c) / (z - cam.c)) ^ 0.35
+function Ball_Simulate(state as integer) as object
+    thresholds = [25, 40, 51, 60, 68, 75, 80, 84, 87, 90, 93, 1000]
+    aim = Aim_Value(state)
+    y = 500
+    f = 0
+    gutter = 0      ' -1 left gutter, 1 right gutter
+    steps = []
+    while y >= 212
+        d = Idiv((500 - y) * 100, 288)
+        newGutter = false
+        if gutter = -1
+            x = LineX(y, 0, 480, 126, 220)
+        else if gutter = 1
+            x = LineX(y, 320, 480, 194, 220)
+        else
+            x = 160 + Idiv(aim * d, 60)
+            if d <= 96
+                if x <= LineX(y, 24, 480, 130, 220)
+                    gutter = -1
+                    newGutter = true
+                    x = LineX(y, 0, 480, 126, 220)
+                else if x >= LineX(y, 296, 480, 190, 220)
+                    gutter = 1
+                    newGutter = true
+                    x = LineX(y, 320, 480, 194, 220)
+                end if
+            end if
+        end if
+        st = { x: x, y: y, size: f, gutter: gutter, newGutter: newGutter, rightOn: false }
+        if y <= 266
+            p = Idiv((y - 266) * 100, -54)
+            lx = LineX(y, 24, 480, 130, 220)
+            rx = LineX(y, 296, 480, 190, 220)
+            u = Idiv((x - lx) * 100, rx - lx)
+            ry = 530 + Idiv(p * -362, 100)
+            if gutter = -1
+                rxPos = LineX(ry, 170, 480, 356, 195)
+            else if gutter = 1
+                rxPos = LineX(ry, 790, 480, 604, 195)
+            else
+                a = LineX(ry, 232, 480, 384, 195)
+                b = LineX(ry, 728, 480, 576, 195)
+                rxPos = a + Idiv((b - a) * u, 100)
+            end if
+            rs = 0
+            if p >= 75
+                rs = 3
+            else if p >= 50
+                rs = 2
+            else if p >= 25
+                rs = 1
+            end if
+            st.rightOn = true
+            st.rx = rxPos
+            st.ry = ry
+            st.rsize = rs
+        end if
+        while thresholds[f] <= d
+            f = f + 1
+        end while
+        st.size = f
+        steps.push(st)
+        y = y - (16 - f)
+    end while
+    return steps
 end function
