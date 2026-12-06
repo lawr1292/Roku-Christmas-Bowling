@@ -10,22 +10,25 @@ end function
 ' ---------------------------------------------------------------------------
 ' Elf placement. The original computes these in code (they are not in the
 ' layout data), so they're derived from the pin-map triangle and the elf
-' sprites' measured bounds. Tweak here.
+' sprites' measured bounds. The left view uses the lane geometry in Throw.brs
+' so the ball and the elves always agree.
 ' ---------------------------------------------------------------------------
 function ElfPlacement() as object
+    L = Lane()
     return {
         ' Elf frames are 140x260; the elf's feet sit 43px below the frame centre
         feetOffset: 43
         ' Far end of the lane in the left view, at the quarter size the
         ' original pre-builds ("#4" frames)
-        left: { cx: 160, backFeetY: 230, spacing: 19, rowStep: 4, scale: 0.25 }
+        left: { cx: L.cx, backFeetY: L.backRowY, spacing: 19, rowStep: L.rowStepY, scale: 0.25 }
         ' Close-up in the right view, full size
         right: { cx: 480, backFeetY: 250, spacing: 74, rowStep: 40, scale: 1.0 }
     }
 end function
 
-' Santa's standing spot while bowling (layout.json has him off-screen at
-' y=610: the game slides him in). Final timing comes with the throw in phase 3.
+' Santa's spot while throwing. layout.json parks him below the screen
+' (y=610) and the original moves him in code: he'd block the aim arrows, so
+' he's out of sight while you aim, rises to throw, and sinks during the rake.
 function SantaStand() as object
     return { x: 100, y: 416 }
 end function
@@ -33,6 +36,22 @@ end function
 ' Pins, back row to front: horizontal slot in half-spacings from centre
 function PinRows() as object
     return [[-3, -1, 1, 3], [-2, 0, 2], [-1, 1], [0]]
+end function
+
+' Timings (seconds)
+function Timing() as object
+    return {
+        aimStep: 0.07        ' sweep moves one stop (arrow or gap) this often
+        rise: 0.3            ' OK pressed -> Santa rises into view
+        windup: 0.45         ' OK pressed -> ball leaves Santa's hand
+        throwPose: 0.95      ' OK pressed -> Santa drops the follow-through pose
+        zSpeed: 1.9          ' ball speed down the lane, depth units / s
+        settle: 0.7          ' after the last elf falls
+        joy: 1.4             ' Santa celebrates a strike
+        rakeDown: 0.45
+        rakeHold: 0.2
+        rakeUp: 0.45
+    }
 end function
 
 ' ---------------------------------------------------------------------------
@@ -47,8 +66,6 @@ sub init()
     m.rightView = m.top.findNode("rightView")
     m.overlay = m.top.findNode("overlay")
     m.scoreText = m.top.findNode("scoreText")
-    m.resetTimer = m.top.findNode("resetTimer")
-    m.resetTimer.observeField("fire", "onResetTimer")
 
     m.assets = ParseJson(ReadAsciiFile("pkg:/assets.json"))
     layout = ParseJson(ReadAsciiFile("pkg:/layout.json"))
@@ -57,14 +74,22 @@ sub init()
         return
     end if
     m.L = layout.game
+    m.lane = Lane()
+    m.T = Timing()
+    m.pins = Throw_Pins(m.lane)
 
     buildLeftView()
     buildRightView()
     buildOverlay()
     buildScoreText()
+    buildSounds()
 
-    m.busy = false
+    m.clock = CreateObject("roTimespan")
+    m.ticker = m.top.findNode("ticker")
+    m.ticker.observeField("fire", "onTick")
+
     newGame(1)
+    m.ticker.control = "start"
     m.top.setFocus(true)
 end sub
 
@@ -88,6 +113,28 @@ function addSprite(parent as object, stem as string, x as float, y as float, sca
     p.uri = info.file
     return p
 end function
+
+' Move a poster so it's centred on (cx, cy)
+sub moveSprite(p as object, cx as float, cy as float)
+    p.translation = [cx - p.width / 2, cy - p.height / 2]
+end sub
+
+sub setSantaY(cy as float)
+    moveSprite(m.santa, SantaStand().x, cy)
+end sub
+
+' Swap a poster's image, keeping it centred on the same spot
+sub setSprite(p as object, stem as string)
+    info = m.assets.images[stem]
+    if p = invalid or info = invalid then return
+    if p.uri = info.file then return
+    cx = p.translation[0] + p.width / 2
+    cy = p.translation[1] + p.height / 2
+    p.width = info.w
+    p.height = info.h
+    p.translation = [cx - info.w / 2, cy - info.h / 2]
+    p.uri = info.file
+end sub
 
 ' Place a sprite at the position the original layout gives `name`.
 ' Flipped pieces use the original's pre-built "RX" copies (stem + "RX").
@@ -134,11 +181,24 @@ sub buildLeftView()
     addLaid(v, "LeftSceneR", "LeftSceneBottomRX")
     addLaid(v, "LeftSceneTopL", "LeftSceneTop")
     addLaid(v, "LeftSceneTopR", "LeftSceneTopRX")
-    addLaid(v, "LeftRake", "OneRacker")
+    m.leftRake = addLaid(v, "LeftRake", "OneRacker")
+    m.leftRakeY = m.leftRake.translation[1]
+    m.leftElfBase = v.getChildCount()
     m.leftElves = addElfFormation(v, ElfPlacement().left)
+
+    ' Aim arrows; the extra centre arrow (xMarker) sits on top and never lights
+    m.arrows = []
+    for i = 0 to m.lane.arrowCount - 1
+        m.arrows.push(addSprite(v, "MarkerOff", Aim_ArrowX(m.lane, i), m.lane.arrowY))
+    end for
     m.aimMarker = addLaid(v, "xMarker", "MarkerOff")
+
+    m.ballL = addSprite(v, "Ball120", 0, -100)
+    m.ballL.visible = false
     stand = SantaStand()
-    m.santa = addSprite(v, "Santa1", stand.x, stand.y)
+    m.santaUpY = stand.y
+    m.santaDownY = m.L.Santa.y
+    m.santa = addSprite(v, "Santa1", stand.x, m.santaDownY)
 end sub
 
 sub buildRightView()
@@ -147,12 +207,16 @@ sub buildRightView()
     addLaid(v, "RightSceneR", "RightSceneBottomRX")
     addLaid(v, "BackWallL", "RightSceneTop")
     addLaid(v, "BackWallR", "RightSceneTopRX")
+    m.rightElfBase = v.getChildCount()
     m.rightElves = addElfFormation(v, ElfPlacement().right)
+    m.ballR = addSprite(v, "Ball120", 0, -100)
+    m.ballR.visible = false
     ' The big rake that resets the elves. layout.json parks it at y=-170, but
-    ' it's 360px tall so its crossbar pokes 10px into view; keep it fully
-    ' above the screen until the reset animation (phase 3) brings it down.
+    ' it's 360px tall so its crossbar would poke into view; keep it fully
+    ' above the screen until it comes down.
     m.rake = addLaid(v, "Rake", "Rake")
-    if m.rake <> invalid then m.rake.translation = [m.rake.translation[0], -m.rake.height - 1]
+    m.rakeUpY = -m.rake.height - 1
+    m.rake.translation = [m.rake.translation[0], m.rakeUpY]
 end sub
 
 sub buildOverlay()
@@ -169,8 +233,7 @@ sub buildOverlay()
         for s = 0 to n - 1
             ' ElfMarker00 is the right-most dot of the back row
             idx = rowStart[r] + (n - 1 - s)
-            name = "ElfMarker0" + idx.toStr()
-            m.elfMarkers.push(addLaid(o, name, "ElfMarkerOn"))
+            m.elfMarkers.push(addLaid(o, "ElfMarker0" + idx.toStr(), "ElfMarkerOn"))
         end for
     end for
     m.ballMarkers = [addLaid(o, "BallMarker0", "BallOn"), addLaid(o, "BallMarker1", "BallOn")]
@@ -205,7 +268,7 @@ function makeLabel(parent as object, x as float, y as float, w as float, h as fl
     ' Built-in fonts are chosen by name; setting the string gives this label
     ' its own Font node, whose size can then be changed
     lbl.font = "font:SmallestBoldSystemFont"
-    lbl.font.size = size
+    if lbl.font <> invalid then lbl.font.size = size
     return lbl
 end function
 
@@ -233,6 +296,26 @@ sub buildScoreText()
     end for
 end sub
 
+' One preloaded SoundEffect per original sound we use
+sub buildSounds()
+    m.sfx = {}
+    for each name in ["BowlDrop", "pins", "gutterball2b", "rackpins"]
+        info = m.assets.sounds[name]
+        if info <> invalid
+            s = m.top.createChild("SoundEffect")
+            if s <> invalid
+                s.uri = info.file
+                m.sfx[name] = s
+            end if
+        end if
+    end for
+end sub
+
+sub playSound(name as string)
+    s = m.sfx[name]
+    if s <> invalid then s.control = "play"
+end sub
+
 sub showError(text as string)
     lbl = m.top.createChild("Label")
     lbl.translation = [40, 340]
@@ -243,7 +326,16 @@ sub showError(text as string)
 end sub
 
 ' ---------------------------------------------------------------------------
-' Game state -> screen
+' Game flow. One timer ticks ~30x a second; positions are computed from the
+' real elapsed time, so a slow tick never changes the result.
+'
+'   aim     light sweeps across the arrows; OK locks it
+'   throw   Santa winds up and lets go
+'   roll    ball travels down the lane; elves fall as it reaches them
+'   settle  short pause, then the ball is scored
+'   joy     (strike) Santa celebrates
+'   rake    rake drops, clears the lane (and resets the elves), lifts
+'   over    game finished; OK starts a new game
 ' ---------------------------------------------------------------------------
 sub newGame(numPlayers as integer)
     m.game = Bowling_NewGame(numPlayers)
@@ -251,23 +343,288 @@ sub newGame(numPlayers as integer)
     for i = 0 to 9
         m.standing.push(true)
     end for
-    m.resetTimer.control = "stop"
-    m.busy = false
+    m.ballL.visible = false
+    m.ballR.visible = false
+    m.rake.translation = [m.rake.translation[0], m.rakeUpY]
+    m.leftRake.translation = [m.leftRake.translation[0], m.leftRakeY]
+    setSprite(m.santa, "Santa1")
+    setSantaY(m.santaDownY)
     refreshPins()
     refreshScoreboard(m.game.current, m.game.frame)
+    startAim()
 end sub
 
+sub enterState(name as string)
+    m.state = name
+    m.stateStart = m.clock.TotalMilliseconds() / 1000.0
+end sub
+
+function stateTime() as float
+    return m.clock.TotalMilliseconds() / 1000.0 - m.stateStart
+end function
+
+sub startAim()
+    m.aimState = (Aim_StateCount(m.lane) - 1) \ 2   ' sweep starts in the middle
+    m.aimShown = -1
+    showAim(m.aimState)
+    enterState("aim")
+end sub
+
+' Ping-pong over the sweep stops, starting from the middle going right
+function aimStateAt(t as float) as integer
+    n = Aim_StateCount(m.lane)
+    period = 2 * (n - 1)
+    p = (Int(t / m.T.aimStep) + (n - 1) \ 2) mod period
+    if p > n - 1 then p = period - p
+    return p
+end function
+
+sub showAim(state as integer)
+    if state = m.aimShown then return
+    m.aimShown = state
+    lit = Aim_Lit(m.lane, state)
+    for i = 0 to m.arrows.count() - 1
+        setSprite(m.arrows[i], "MarkerOff")
+    end for
+    ' on an arrow: it lights yellow; between two: both light (half-lit art)
+    stem = "MarkerOn"
+    if state mod 2 = 1 then stem = "MarkerHalf"
+    for each i in lit
+        setSprite(m.arrows[i], stem)
+    end for
+end sub
+
+sub throwBall()
+    m.aimState = m.aimShown
+    wobble = (Rnd(0) * 2 - 1) * m.lane.jitter
+    m.plan = Throw_Plan(m.lane, m.aimState, wobble)
+    m.falls = Throw_Resolve(m.lane, m.plan, m.standing)
+    for each f in m.falls
+        f.time = (f.z - 1) / m.T.zSpeed + f.delay
+        f.done = false
+    end for
+    m.firstHit = true
+    m.gutterPlayed = false
+    m.bowler = m.game.current
+    m.bowlFrame = m.game.frame
+    setSprite(m.santa, "Santa1")
+    enterState("throw")
+end sub
+
+sub onTick()
+    t = stateTime()
+    if m.state = "aim"
+        showAim(aimStateAt(t))
+    else if m.state = "throw"
+        f = t / m.T.rise
+        if f > 1 then f = 1
+        setSantaY(m.santaDownY + (m.santaUpY - m.santaDownY) * f)
+        if t >= m.T.rise then setSprite(m.santa, "Santa2")
+        if t >= m.T.windup
+            playSound("BowlDrop")
+            enterState("roll")
+            updateBall(1.0)
+        end if
+    else if m.state = "roll"
+        if t >= m.T.throwPose - m.T.windup then setSprite(m.santa, "Santa1")
+        z = 1 + t * m.T.zSpeed
+        updateBall(z)
+        allDone = true
+        for each f in m.falls
+            if not f.done
+                if t >= f.time
+                    knockDown(f.pin)
+                    f.done = true
+                else
+                    allDone = false
+                end if
+            end if
+        end for
+        if z >= m.lane.endZ and allDone
+            m.ballL.visible = false
+            m.ballR.visible = false
+            enterState("settle")
+        end if
+    else if m.state = "settle"
+        if t >= m.T.settle then scoreBall()
+    else if m.state = "joy"
+        if t >= m.T.joy
+            setSprite(m.santa, "Santa1")
+            startRake()
+        end if
+    else if m.state = "rake"
+        updateRake(t)
+    end if
+end sub
+
+' Position both balls for depth z
+sub updateBall(z as float)
+    L = m.lane
+    if z >= L.endZ
+        m.ballL.visible = false
+        m.ballR.visible = false
+        return
+    end if
+    x = Throw_X(L, m.plan, z)
+    if not m.gutterPlayed and Throw_InGutter(m.plan, z)
+        m.gutterPlayed = true
+        playSound("gutterball2b")
+    end if
+
+    ' Left view: long shot down the lane
+    s = Lane_Screen(L, x, z)
+    d = L.ballSize * s.halfW
+    setSprite(m.ballL, Ball_Sprite(d))
+    r = m.ballL.height / 2
+    m.ballL.translation = [s.x - m.ballL.width / 2, s.y - r - m.ballL.height / 2]
+    m.ballL.visible = true
+    placeAmongElves(m.leftView, m.ballL, m.leftElfBase, z)
+
+    ' Right view: close-up as it reaches the elves. Same depth scale as the
+    ' formation: front row feet y=370 ... back row y=250.
+    zFront = m.pins[9].z
+    zBack = m.pins[0].z
+    place = ElfPlacement().right
+    frontY = place.backFeetY + 3 * place.rowStep
+    groundY = frontY - (z - zFront) * (frontY - place.backFeetY) / (zBack - zFront)
+    pxPerLane = (place.spacing / 2) / L.pinStep
+    dr = 56 * zFront / z
+    if groundY < 520 and groundY > 195
+        setSprite(m.ballR, Ball_Sprite(dr))
+        m.ballR.translation = [place.cx + x * pxPerLane - m.ballR.width / 2, groundY - m.ballR.height]
+        m.ballR.visible = true
+        placeAmongElves(m.rightView, m.ballR, m.rightElfBase, z)
+    else
+        m.ballR.visible = false
+    end if
+end sub
+
+' Keep the ball drawn behind elves nearer the viewer and in front of the
+' rest. Before it reaches the elves it sits just under the top-most sprite
+' (Santa on the left, the rake on the right), above everything else.
+sub placeAmongElves(view as object, ball as object, elfBase as integer, z as float)
+    farther = 0
+    for each p in m.pins
+        if p.z > z then farther = farther + 1
+    end for
+    ' index among the other children (the ball itself not counted)
+    if farther = 10
+        want = view.getChildCount() - 2
+    else
+        ' pins are stored back (farthest) to front: the first `farther` elves
+        ' are behind the ball
+        want = elfBase + farther
+    end if
+    current = -1
+    for i = 0 to view.getChildCount() - 1
+        if view.getChild(i).isSameNode(ball)
+            current = i
+            exit for
+        end if
+    end for
+    if current <> -1 and current <> want
+        view.removeChildIndex(current)
+        view.insertChild(ball, want)
+    end if
+end sub
+
+sub knockDown(pin as integer)
+    if not m.standing[pin] then return
+    m.standing[pin] = false
+    if m.firstHit
+        m.firstHit = false
+        playSound("pins")
+    end if
+    refreshPins()
+end sub
+
+sub scoreBall()
+    knocked = 0
+    for each f in m.falls
+        knocked = knocked + 1
+    end for
+    result = Bowling_Roll(m.game, knocked)
+    m.lastResult = result
+    if result.gameOver
+        refreshScoreboard(m.bowler, -1)
+    else
+        refreshScoreboard(m.bowler, m.bowlFrame)
+    end if
+    ' all ten in one ball can only happen from a full rack: a strike
+    if knocked = 10
+        setSprite(m.santa, "SantaJoy")
+        enterState("joy")
+    else
+        startRake()
+    end if
+end sub
+
+sub startRake()
+    playSound("rackpins")
+    m.rakeReset = false
+    enterState("rake")
+end sub
+
+' Rake drops over the elves, clears the lane (or sets a fresh rack), lifts
+sub updateRake(t as float)
+    ' (BrightScript names are case-insensitive: don't call this `T`)
+    tm = m.T
+    downY = 40        ' crossbar sweeps across the formation
+    leftDrop = 30
+    total = tm.rakeDown + tm.rakeHold + tm.rakeUp
+    if t < tm.rakeDown
+        f = t / tm.rakeDown
+    else if t < tm.rakeDown + tm.rakeHold
+        f = 1.0
+        if not m.rakeReset then rakeClears()
+    else if t < total
+        if not m.rakeReset then rakeClears()
+        f = 1.0 - (t - tm.rakeDown - tm.rakeHold) / tm.rakeUp
+    else
+        f = 0.0
+    end if
+    m.rake.translation = [m.rake.translation[0], m.rakeUpY + (downY - m.rakeUpY) * f]
+    m.leftRake.translation = [m.leftRake.translation[0], m.leftRakeY + leftDrop * f]
+    ' Santa sinks out of sight while the rake works
+    sink = t / total
+    if sink > 1 then sink = 1
+    setSantaY(m.santaUpY + (m.santaDownY - m.santaUpY) * sink)
+    if t >= total
+        if not m.rakeReset then rakeClears()
+        m.rake.translation = [m.rake.translation[0], m.rakeUpY]
+        if m.lastResult.gameOver
+            enterState("over")
+        else
+            refreshScoreboard(m.game.current, m.game.frame)
+            startAim()
+        end if
+    end if
+end sub
+
+sub rakeClears()
+    m.rakeReset = true
+    if m.lastResult.resetPins and not m.lastResult.gameOver
+        for i = 0 to 9
+            m.standing[i] = true
+        end for
+    end if
+    refreshPins()
+end sub
+
+' ---------------------------------------------------------------------------
+' State -> screen
+' ---------------------------------------------------------------------------
 sub refreshPins()
     for i = 0 to 9
         up = m.standing[i]
         m.leftElves[i].visible = up
         m.rightElves[i].visible = up
-        if up then m.elfMarkers[i].uri = m.assets.images.ElfMarkerOn.file else m.elfMarkers[i].uri = m.assets.images.ElfMarker.file
+        if up then setSprite(m.elfMarkers[i], "ElfMarkerOn") else setSprite(m.elfMarkers[i], "ElfMarker")
     end for
     left = 2 - m.game.ball
     if m.game.frame = 9 then left = 3 - m.game.ball
     for b = 0 to 1
-        if b < left then m.ballMarkers[b].uri = m.assets.images.BallOn.file else m.ballMarkers[b].uri = m.assets.images.BallOff.file
+        if b < left then setSprite(m.ballMarkers[b], "BallOn") else setSprite(m.ballMarkers[b], "BallOff")
     end for
 end sub
 
@@ -299,49 +656,18 @@ sub refreshScoreboard(player as integer, activeFrame as integer)
         else
             if current then stem = "ScoreBox2" else stem = "ScoreBox"
         end if
-        m.scoreBoxes[i].uri = m.assets.images[stem].file
+        setSprite(m.scoreBoxes[i], stem)
     end for
-end sub
-
-' ---------------------------------------------------------------------------
-' Phase 2 stand-in for a real throw: each standing elf has a 60% chance to go
-' down. Replaced by aim/power/physics in phase 3.
-' ---------------------------------------------------------------------------
-sub fakeThrow()
-    bowler = m.game.current
-    frame = m.game.frame
-    knocked = 0
-    for i = 0 to 9
-        if m.standing[i] and Rnd(100) <= 60
-            m.standing[i] = false
-            knocked = knocked + 1
-        end if
-    end for
-    result = Bowling_Roll(m.game, knocked)
-    refreshPins()
-    ' The bowler's card updates straight away...
-    if result.gameOver then refreshScoreboard(bowler, -1) else refreshScoreboard(bowler, frame)
-    if result.resetPins and not result.gameOver
-        ' ...the knocked elves stay down for a moment, then everything resets
-        ' and (in multiplayer) the next player's card and Santa appear
-        m.busy = true
-        m.resetTimer.control = "start"
-    end if
-end sub
-
-sub onResetTimer()
-    for i = 0 to 9
-        m.standing[i] = true
-    end for
-    m.busy = false
-    refreshPins()
-    refreshScoreboard(m.game.current, m.game.frame)
 end sub
 
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press then return false
     if key = "OK"
-        if not m.busy and not m.game.over then fakeThrow()
+        if m.state = "aim"
+            throwBall()
+        else if m.state = "over"
+            newGame(1)
+        end if
         return true
     else if key = "options"
         newGame(1)

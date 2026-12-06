@@ -15,8 +15,8 @@ written in BrightScript + SceneGraph and built around the game's original art an
 |---|---|---|
 | 1 | Asset extraction + build/sideload pipeline + asset browser | ✅ |
 | 2 | Lane screen laid out from the original layout data + multiplayer-ready scoring | ✅ |
-| 3 | Aim / power / throw with the Roku remote | ⏳ |
-| 4 | Ball physics, elf collisions & reactions | ⏳ |
+| 3 | Aim sweep, throw, ball roll, elves knocked down, rake reset | ✅ |
+| 4 | Elf fall animations, reactions, voices & taunts | ⏳ |
 | 5 | Scoring, title screen, menus | ⏳ |
 | 6 | Multiplayer (see below) | ⏳ |
 
@@ -71,14 +71,18 @@ The output is `dist/elf-bowling.zip`.
 
 The app shows up as **Elf Bowling** under your streaming channels.
 
-### Phase 2 controls (lane screen)
-
-Throwing isn't built yet. Until phase 3, OK bowls a random ball so the scorecard can be tested.
+### Controls
 
 | Remote | Action |
 |---|---|
-| OK | bowl a random ball |
+| OK | stop the aim light and throw (after the last frame: new game) |
 | ✱ | new game |
+
+How a throw works (as in the original): a yellow light sweeps back and forth across the
+red arrows on the lane. It can stop on an arrow, or between two arrows, in which case
+both light up. The centre arrow has a second arrow on top and never lights. Press OK to
+throw. The ball rolls over the lit spot, so the centre sends it straight at the head elf
+and the outer arrows send it into the gutter.
 
 ### Asset browser (from phase 1)
 
@@ -123,6 +127,12 @@ Notes:
   data doesn't include the elves' standing spots (the game code computes them), so
   `GameScene.brs` derives them from the pin-map triangle. All the tweakable numbers are in
   `ElfPlacement()` at the top of that file.
+- Santa sits below the screen while you aim, because he'd cover the arrows. This matches
+  the original, which parks him at y=610 and moves him in code. He rises to throw and
+  sinks again while the rake resets the elves.
+- `roku/components/game/Throw.brs` has the lane perspective (fitted to the original lane
+  art), the aim sweep, the ball's path, and which elves fall: direct hits, plus knock-ons
+  diagonally behind. All the tuning numbers are in `Lane()`.
 - The original's sounds are mostly 8-bit 11 kHz mono. The build converts them to 16-bit
   44.1 kHz PCM WAV for Roku's `SoundEffect` node.
 
@@ -132,7 +142,7 @@ Notes:
 roku/                 the Roku app (zipped as-is)
   manifest
   source/main.brs
-  components/game/    lane screen (GameScene) + scoring (Scoring.brs)
+  components/game/    lane screen (GameScene), scoring (Scoring.brs), throw maths (Throw.brs)
   components/         asset browser
   images/game/        (generated) PNGs
   sounds/             (generated) WAVs
@@ -140,6 +150,7 @@ roku/                 the Roku app (zipped as-is)
   layout.json         (generated) original sprite positions per screen
 tests/
   scoring_test.brs    off-device scoring tests
+  throw_test.brs      off-device aim / ball path / knock-down tests
 tools/
   extract_assets.py   exe -> PNG/WAV
   build.py            extract, zip, sideload
@@ -153,5 +164,7 @@ The scoring logic is plain BrightScript, so it runs off-device with the
 
 ```bash
 npm install -g brs
-cd tests && brs ../roku/components/game/Scoring.brs scoring_test.brs
+cd tests
+brs ../roku/components/game/Scoring.brs scoring_test.brs
+brs ../roku/components/game/Throw.brs throw_test.brs
 ```

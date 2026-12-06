@@ -4,12 +4,13 @@
   640x480 coordinates; init() scales and centres it inside the TV's safe area
   (see StageFit), so positions from layout.json can be used as-is.
 
-  Phase 2: static lane screen + working scorecard. Thrown balls are faked:
-    OK   bowl a random ball (stand-in until phase 3's aim/power/throw)
+  Controls:
+    OK   stop the aim light and throw (after the game: start a new one)
     *    start a new game
 -->
 <component name="GameScene" extends="Scene">
   <script type="text/brightscript" uri="pkg:/components/game/Scoring.brs" />
+  <script type="text/brightscript" uri="pkg:/components/game/Throw.brs" />
   <script type="text/brightscript" uri="pkg:/components/game/GameScene.brs" />
   <children>
     <Rectangle id="pillarbox" width="1280" height="720" color="0x000000FF" />
@@ -23,6 +24,7 @@
     </Group>
     <!-- scorecard text is drawn at screen resolution so it stays sharp -->
     <Group id="scoreText" />
-    <Timer id="resetTimer" duration="1.2" repeat="false" />
+    <!-- drives all animation; positions come from real elapsed time -->
+    <Timer id="ticker" duration="0.033" repeat="true" />
   </children>
 </component>
