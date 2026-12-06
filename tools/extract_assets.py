@@ -19,12 +19,18 @@ Win32 resources inside the .exe:
         Name prefixes are flags for the game engine:
           "#4" -> the game also builds a 1/4-size copy at runtime
           "%"  -> (purpose not yet known; kept in assets.json)
-  NVDCASTFILE / CASTS       magic "The NStorm Cannon Rules!"  - sprite table
-  NVDPARMFILE / PARMS       magic "NV us, you strange little monkey!" - scene
-                            layout (positions of sprites per scene)
-
-CASTS and PARMS are copied out raw for now; later phases will parse them to
-place every sprite exactly where the original did.
+  NVDCASTFILE / CASTS       magic "The NStorm Cannon Rules!"
+        frame cache: 40-byte header (u32 count at +32), then 116-byte
+        records: name[32] ("#" = quarter-size copy, "RX" = mirrored copy),
+        then width/height and a crop box. Copied out raw; not needed yet.
+  NVDPARMFILE / PARMS       magic "NV us, you strange little monkey!"
+        sprite layout: 48-byte header (u32 count at +40), then 88-byte
+        records: name[28], i32 x, i32 y, u32 flags, padding. x/y are the
+        sprite's CENTRE on the original 640x480 screen. Flag bits:
+        0x001 shown at start, 0x100 transparent (white key),
+        0x200 moved/animated by game code. Records run in screen order:
+        0-1 message box, 2-42 title screen, 43-105 game screen,
+        106-155 rules/exit screens. Written to roku/layout.json.
 
 Usage
 -----
@@ -140,6 +146,26 @@ def unpack_files(pack):
             "data": data,
         })
     return files
+
+
+# Index ranges of PARMS records per screen (see module docstring)
+SCREENS = (("message", 0, 1), ("title", 2, 42), ("game", 43, 105), ("info", 106, 155))
+
+
+def parse_layout(parms):
+    """PARMS resource -> {screen: {sprite_name: {x, y, flags}}}"""
+    count = struct.unpack_from("<I", parms, 40)[0]
+    out = {s: {} for s, _, _ in SCREENS}
+    for i in range(count):
+        r = parms[48 + i * 88:48 + (i + 1) * 88]
+        name = r[:28].split(b"\0")[0].decode("latin-1")
+        if not name:
+            continue
+        x, y, flags = struct.unpack_from("<iiI", r, 28)
+        for screen, lo, hi in SCREENS:
+            if lo <= i <= hi:
+                out[screen][name] = {"x": x, "y": y, "flags": flags}
+    return out
 
 
 def safe_stem(name):
@@ -283,6 +309,11 @@ def main(argv=None):
         json.dump(manifest, fh, indent=1, sort_keys=True)
     with open(os.path.join(raw_dir, "assets.json"), "w") as fh:
         json.dump(manifest, fh, indent=1, sort_keys=True)
+
+    parms = res.get(("NVDPARMFILE", "PARMS"))
+    if parms:
+        with open(os.path.join(args.roku_dir, "layout.json"), "w") as fh:
+            json.dump(parse_layout(parms), fh, indent=1, sort_keys=True)
 
     if logo_bmp:
         make_channel_art(logo_bmp, args.roku_dir)

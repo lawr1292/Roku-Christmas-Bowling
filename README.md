@@ -14,7 +14,7 @@ written in BrightScript + SceneGraph and built around the game's original art an
 | Phase | What | State |
 |---|---|---|
 | 1 | Asset extraction + build/sideload pipeline + asset browser | ✅ |
-| 2 | Lane scene laid out from the original `PARMS` / `CASTS` data | ⏳ |
+| 2 | Lane screen laid out from the original layout data + multiplayer-ready scoring | ✅ |
 | 3 | Aim / power / throw with the Roku remote | ⏳ |
 | 4 | Ball physics, elf collisions & reactions | ⏳ |
 | 5 | Scoring, title screen, menus | ⏳ |
@@ -71,7 +71,23 @@ The output is `dist/elf-bowling.zip`.
 
 The app shows up as **Elf Bowling** under your streaming channels.
 
-### Phase 1 controls (asset browser)
+### Phase 2 controls (lane screen)
+
+Throwing isn't built yet. Until phase 3, OK bowls a random ball so the scorecard can be tested.
+
+| Remote | Action |
+|---|---|
+| OK | bowl a random ball |
+| ✱ | new game |
+
+### Asset browser (from phase 1)
+
+The app now opens on the lane screen. To open the asset browser instead, run this from a
+computer on the same network:
+
+```bash
+curl -d "" "http://<roku-ip>:8060/launch/dev?scene=assets"
+```
 
 | Remote | Action |
 |---|---|
@@ -87,14 +103,19 @@ The game is a Borland C++Builder program. Everything is embedded as custom Win32
 | Resource | Magic string | Contents |
 |---|---|---|
 | `NVDPACKFILE/PACKEDFILE` | `NVD Rules!` | 173 zlib-compressed files: 141 8-bit BMPs, 32 WAVs |
-| `NVDCASTFILE/CASTS` | `The NStorm Cannon Rules!` | sprite/cast table (202 × 116-byte records) |
-| `NVDPARMFILE/PARMS` | `NV us, you strange little monkey!` | scene layout: per-scene sprite positions |
+| `NVDCASTFILE/CASTS` | `The NStorm Cannon Rules!` | frame cache: size and crop box of each bitmap and its runtime copies |
+| `NVDPARMFILE/PARMS` | `NV us, you strange little monkey!` | sprite layout: name, centre x/y on the 640×480 screen, flags. Exported to `roku/layout.json` |
 
 Notes:
 - Palette index 255 (pure white) is the transparency key. Off-white detail such as Santa's
   beard uses a different index, so keying it out is safe.
 - Name prefix `#4` means the engine also makes a ¼-size copy at runtime (140×260 elf
   frames → 35×65 for elves far down the lane). `…RX` cast entries are mirrored copies.
+- The game screen is split in two. The left half is the long view down the icy lane from
+  behind Santa, and the right half is a close-up of the elves at the far end. The layout
+  data doesn't include the elves' standing spots (the game code computes them), so
+  `GameScene.brs` derives them from the pin-map triangle. All the tweakable numbers are in
+  `ElfPlacement()` at the top of that file.
 - The original's sounds are mostly 8-bit 11 kHz mono. The build converts them to 16-bit
   44.1 kHz PCM WAV for Roku's `SoundEffect` node.
 
@@ -104,12 +125,26 @@ Notes:
 roku/                 the Roku app (zipped as-is)
   manifest
   source/main.brs
-  components/         SceneGraph components
+  components/game/    lane screen (GameScene) + scoring (Scoring.brs)
+  components/         asset browser
   images/game/        (generated) PNGs
   sounds/             (generated) WAVs
   assets.json         (generated) index of every asset
+  layout.json         (generated) original sprite positions per screen
+tests/
+  scoring_test.brs    off-device scoring tests
 tools/
   extract_assets.py   exe -> PNG/WAV
   build.py            extract, zip, sideload
 build/extracted/      (generated) untouched originals + raw CASTS/PARMS
+```
+
+## Tests
+
+The scoring logic is plain BrightScript, so it runs off-device with the
+[`brs`](https://github.com/sjbarag/brs) interpreter:
+
+```bash
+npm install -g brs
+cd tests && brs ../roku/components/game/Scoring.brs scoring_test.brs
 ```

@@ -1,9 +1,16 @@
 ' Elf Bowling for Roku - entry point
-sub Main()
+'
+' Launches the game. To open the phase 1 asset browser instead, launch the
+' dev app with a parameter from a computer on the same network:
+'   curl -d "" "http://<roku-ip>:8060/launch/dev?scene=assets"
+sub Main(args as dynamic)
+    sceneName = "GameScene"
+    if args <> invalid and args.scene = "assets" then sceneName = "AssetBrowser"
+
     screen = CreateObject("roSGScreen")
     port = CreateObject("roMessagePort")
     screen.setMessagePort(port)
-    screen.CreateScene("AssetBrowser")
+    screen.CreateScene(sceneName)
     screen.show()
 
     while true

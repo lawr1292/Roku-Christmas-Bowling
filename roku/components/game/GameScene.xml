@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The bowling screen. Everything inside "stage" uses the original game's
+  640x480 coordinates; the stage is scaled 1.5x and centred (960x720 on a
+  1280x720 screen), so positions from layout.json can be used as-is.
+
+  Phase 2: static lane screen + working scorecard. Thrown balls are faked:
+    OK   bowl a random ball (stand-in until phase 3's aim/power/throw)
+    *    start a new game
+-->
+<component name="GameScene" extends="Scene">
+  <script type="text/brightscript" uri="pkg:/components/game/Scoring.brs" />
+  <script type="text/brightscript" uri="pkg:/components/game/GameScene.brs" />
+  <children>
+    <Rectangle id="pillarbox" width="1280" height="720" color="0x000000FF" />
+    <Group id="stage" translation="[160, 0]" scale="[1.5, 1.5]">
+      <!-- left half: the long view down the lane from behind Santa -->
+      <Group id="leftView" clippingRect="[0, 0, 320, 480]" />
+      <!-- right half: close-up of the elves at the end of the lane -->
+      <Group id="rightView" clippingRect="[320, 0, 320, 480]" />
+      <!-- divider, pin map, scoreboard -->
+      <Group id="overlay" />
+    </Group>
+    <!-- scorecard text is drawn at screen resolution so it stays sharp -->
+    <Group id="scoreText" />
+    <Timer id="resetTimer" duration="1.2" repeat="false" />
+  </children>
+</component>
