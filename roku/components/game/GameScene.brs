@@ -148,7 +148,11 @@ sub buildRightView()
     addLaid(v, "BackWallL", "RightSceneTop")
     addLaid(v, "BackWallR", "RightSceneTopRX")
     m.rightElves = addElfFormation(v, ElfPlacement().right)
-    addLaid(v, "Rake", "Rake")   ' parked above the screen until the elves are reset
+    ' The big rake that resets the elves. layout.json parks it at y=-170, but
+    ' it's 360px tall so its crossbar pokes 10px into view; keep it fully
+    ' above the screen until the reset animation (phase 3) brings it down.
+    m.rake = addLaid(v, "Rake", "Rake")
+    if m.rake <> invalid then m.rake.translation = [m.rake.translation[0], -m.rake.height - 1]
 end sub
 
 sub buildOverlay()

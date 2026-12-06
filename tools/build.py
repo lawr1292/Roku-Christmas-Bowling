@@ -12,6 +12,7 @@ Output: dist/elf-bowling.zip
 """
 import argparse
 import os
+import re
 import sys
 import uuid
 import urllib.error
@@ -49,8 +50,23 @@ def make_zip():
                                             os.path.getsize(ZIP_PATH) / 1024))
 
 
+def clean_host(raw):
+    """Accept '192.168.1.50', '"192.168.1.50"', 'http://192.168.1.50/',
+    '<192.168.1.50>' or '192.168.1.50:80' and return just the address."""
+    h = raw.strip().strip("\"'<> ")
+    h = re.sub(r"^[a-zA-Z]+://", "", h)
+    h = h.split("/")[0].split(":")[0]
+    return h
+
+
 def deploy(host, password):
     """Upload the zip to the Roku developer installer (digest auth, user rokudev)."""
+    raw = host
+    host = clean_host(host)
+    password = password.strip().strip("\"'")
+    if not host:
+        sys.exit("Deploy failed: --host / ROKU_HOST is empty (got %r)" % raw)
+    print("Deploying to Roku at %s ..." % host)
     url = "http://%s/plugin_install" % host
     boundary = uuid.uuid4().hex
     with open(ZIP_PATH, "rb") as fh:
@@ -67,7 +83,9 @@ def deploy(host, password):
 
     pm = urllib.request.HTTPPasswordMgrWithDefaultRealm()
     pm.add_password(None, "http://%s/" % host, "rokudev", password)
-    opener = urllib.request.build_opener(urllib.request.HTTPDigestAuthHandler(pm))
+    # ProxyHandler({}) = never use a system/corporate proxy for the local Roku
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                         urllib.request.HTTPDigestAuthHandler(pm))
     req = urllib.request.Request(url, data=body, method="POST", headers={
         "Content-Type": "multipart/form-data; boundary=%s" % boundary})
     try:
@@ -76,7 +94,9 @@ def deploy(host, password):
     except urllib.error.HTTPError as e:
         sys.exit("Deploy failed: HTTP %s (wrong password?)" % e.code)
     except urllib.error.URLError as e:
-        sys.exit("Deploy failed: can't reach %s (%s). Is Developer Mode on?" % (host, e.reason))
+        sys.exit("Deploy failed: can't reach %r (%s).\n"
+                 "Check the address is exactly what the Roku shows in Settings > Network > About,\n"
+                 "e.g. --host 192.168.1.50 (no quotes, no http://)." % (host, e.reason))
     if "Install Success" in text or "Identical to previous version" in text:
         print("Installed on Roku at %s - it should launch now." % host)
     else:
