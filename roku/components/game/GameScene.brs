@@ -47,7 +47,9 @@ end function
 ' `step` is that tick as it plays out (the aim sweep was tuned to it).
 function Timing() as object
     return {
-        step: 0.04           ' one engine tick (aim sweep, ball, rake, rods)
+        step: 0.04           ' one engine tick (aim sweep, rake, rods)
+        ballStep: 0.048      ' ball tick: a touch slower than the original's, as
+                             ' the lane looks longer on a TV
         rise: 0.3            ' OK pressed -> Santa rises into view
         windup: 0.45         ' OK pressed -> ball leaves Santa's hand
         throwPose: 0.95      ' OK pressed -> Santa drops the follow-through pose
@@ -67,7 +69,9 @@ function Machine() as object
     return {
         rodTravel: 336       ' rods come down 336px, 8px per tick
         rodStep: 8
-        rodAboveHead: 84     ' rod centre sits this far above the elf's centre
+        rodAboveHead: 120    ' rod centre sits this far above the elf's centre:
+                             ' the cage covers hat and face, beard below (as
+                             ' the original's OneRackerHead picture)
         rakeLowest: 152      ' rake comes down until its centre passes y=152
         rakeStep: 8
     }
@@ -517,7 +521,7 @@ sub onTick()
         end if
     else if m.state = "roll"
         if t >= m.T.throwPose - m.T.windup then setSprite(m.santa, "Santa1")
-        n = ticks(t)
+        n = Int(t / m.T.ballStep)
         while m.rollShown < n and m.rollShown < m.roll.count() - 1
             m.rollShown = m.rollShown + 1
             showRollStep(m.roll[m.rollShown])
