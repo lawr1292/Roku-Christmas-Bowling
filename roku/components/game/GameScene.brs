@@ -201,25 +201,6 @@ function addLaid(parent as object, name as string, stem as string, scale = 1.0 a
     return addSprite(parent, stem, spot.x, spot.y, scale)
 end function
 
-' Elf built from the original's three layers (body, head, arms), plus its
-' pinsetter rod drawn in front of it. Returns
-'   { g: Group, rod: Poster, rodDownY, rodUpY, lift }
-' The Group's translation lifts the elf (and its rod) together.
-function addElf(parent as object, x as float, feetY as float, scale as float) as object
-    place = ElfPlacement()
-    mach = m.mach
-    g = parent.createChild("Group")
-    cy = feetY - place.feetOffset * scale
-    addSprite(g, "Elf_Body0", x, cy, scale)
-    addSprite(g, "Elf0", x, cy, scale)
-    addSprite(g, "Elf_ArmsNothing", x, cy, scale)
-    downY = cy - mach.rodAboveHead * scale
-    upY = downY - mach.rodTravel * scale
-    rod = addSprite(g, "OneRacker", x, upY, scale)
-    rod.visible = false
-    return { g: g, rod: rod, x: x, rodDownY: downY, rodUpY: upY, lift: mach.rodTravel * scale }
-end function
-
 ' 10 elves in bowling-pin formation, in the original's numbering
 function addElfFormation(parent as object, cfg as object) as object
     elves = []
@@ -358,7 +339,7 @@ end sub
 ' One preloaded SoundEffect per original sound we use
 sub buildSounds()
     m.sfx = {}
-    for each name in ["BowlDrop", "pins", "GutterBall", "rackpins", "RackPins2", "gameovr"]
+    for each name in ["BowlDrop", "pins", "GutterBall", "rackpins", "RackPins2", "gameovr", "ElfScream", "ElvesLaugh"]
         info = m.assets.sounds[name]
         if info <> invalid
             s = m.top.createChild("SoundEffect")
@@ -415,22 +396,41 @@ sub newGame(numPlayers as integer)
     hideBalls()
     m.rake.translation = [m.rake.translation[0], m.rakeUpY]
     m.leftRake.translation = [m.leftRake.translation[0], m.leftRakeY]
+    ' a fresh shuffle of the 10 per-frame gag scenarios
+    m.scenarios = Gag_ShuffleScenarios()
+    resetElfStates()
     for i = 0 to 9
-        resetElf(m.leftElves[i])
-        resetElf(m.rightElves[i])
+        elfReset(i, true)
+        for each e in [m.leftElves[i], m.rightElves[i]]
+            moveSprite(e.rod, e.x, e.rodUpY)
+            e.rod.visible = false
+        end for
     end for
     m.rodsRising = false
     setSprite(m.santa, "Santa1")
     setSantaY(m.santaDownY)
     refreshPins()
     refreshScoreboard(m.game.current, m.game.frame)
+    setupRack()
     startAim()
 end sub
 
-sub resetElf(e as object)
-    e.g.translation = [0, 0]
-    moveSprite(e.rod, e.x, e.rodUpY)
-    e.rod.visible = false
+' The elves just got set up for a ball: hand out this frame's roles and
+' activities (the original's 0x41490c), and on a frame's first ball start
+' what they do while you aim
+sub setupRack()
+    m.firstBall = (m.game.ball = 0)
+    scenario = m.scenarios[m.game.frame]
+    m.roles = Gag_Roles(scenario, Rnd(2) - 1, Rnd(2) - 1, Rnd(3) - 1)
+    for i = 0 to 9
+        st = m.elfState[i]
+        st.activity = Gag_Activity(m.roles, i, Rnd(100) - 1)
+        if m.standing[i]
+            if m.firstBall and st.activity = 1 then elfStartSmoking(i)
+            elfStartFidget(i)
+        end if
+    end for
+    if m.firstBall then m.dodgeElf = m.roles.dodge else m.dodgeElf = -2
 end sub
 
 sub enterState(name as string)
@@ -490,7 +490,11 @@ sub throwBall(forceState = -1 as integer)
     if forceState >= 0 then m.aimState = forceState
     showAim(m.aimState)
     ' The original decides which elves fall as soon as the ball is thrown
-    m.falls = Knock_Resolve(m.aimState, m.standing, Rnd(3) - 1)
+    m.variant = Rnd(3) - 1
+    m.falls = Knock_Resolve(m.aimState, m.standing, m.variant)
+    m.scaredDone = false
+    m.gutterSeen = false
+    m.unscared = false
     m.roll = Ball_Simulate(m.aimState)
     m.rollShown = -1
     m.fallen = 0
@@ -505,6 +509,7 @@ sub throwBall(forceState = -1 as integer)
 end sub
 
 sub onTick()
+    elvesTick()
     t = stateTime()
     if m.rodsRising then updateRisingRods()
     if m.state = "aim"
@@ -528,6 +533,13 @@ sub onTick()
         end while
         if n >= m.roll.count() then endRoll()
     else if m.state = "settle"
+        ' 200ms after the roll, standing elves stop being scared
+        if t >= 0.2 and not m.unscared
+            m.unscared = true
+            for i = 0 to 9
+                if m.standing[i] then elfStopScared(i)
+            end for
+        end if
         if t >= m.T.settle
             if m.lastResult.strike
                 setSprite(m.santa, "SantaJoy")
@@ -581,6 +593,8 @@ end sub
 
 sub showRollStep(st as object)
     if st.newGutter then playSound("BowlDrop")
+    if st.gutter <> 0 then m.gutterSeen = true
+    if st.y <= 330 then ballApproaching()
     showBall(m.ballL, st.size, st.x, st.y)
     layer = 4
     if st.rightOn
@@ -634,12 +648,40 @@ sub placeBall(view as object, ball as object, want as integer)
     end if
 end sub
 
+' The ball is close (left view y <= 330), from the original's 0x413834 and
+' 0x4145a4: on a frame's first ball the dodger may side-step it (50%, if it
+' was going to fall), and every elf not otherwise busy gets scared
+sub ballApproaching()
+    d = m.dodgeElf
+    if d >= 0
+        m.dodgeElf = -2
+        if m.falls[d] and m.standing[d] and Rnd(2) = 1
+            m.falls[d] = false
+            m.fallen = m.fallen - 1
+            elfStartDodge(d)
+        end if
+    end if
+    if m.scaredDone then return
+    m.scaredDone = true
+    anyScared = false
+    for i = 0 to 9
+        st = m.elfState[i]
+        if m.standing[i] and st.dodge = invalid and Gag_GetsScared(st.activity, m.firstBall, m.gutterSeen)
+            elfStartScared(i)
+            anyScared = true
+        end if
+    end for
+    if anyScared then playSound("ElfScream")
+end sub
+
+' Elf i is hit: it flies up (straight, or sideways for some, sometimes a
+' moment later) and lands knocked out
 sub knockDown(i as integer)
     if not m.standing[i] then return
     m.standing[i] = false
-    m.leftElves[i].g.visible = false
-    m.rightElves[i].g.visible = false
     setSprite(m.elfMarkers[i], "ElfMarker")
+    f = Fall_For(m.aimState, m.variant, i)
+    elfStartFall(i, f.vx, f.delayMs)
 end sub
 
 sub endRoll()
@@ -677,6 +719,7 @@ sub startLift()
         return
     end if
     for each i in m.liftSet
+        elfReset(i, true)
         for each e in [m.leftElves[i], m.rightElves[i]]
             moveSprite(e.rod, e.x, e.rodUpY)
             e.rod.visible = true
@@ -737,6 +780,9 @@ function moveRake(t as float, down as boolean) as boolean
     if not down then off = travel - off
     m.rake.translation = [m.rake.translation[0], m.rakeUpY + off]
     m.leftRake.translation = [m.leftRake.translation[0], m.leftRakeY + off / 4]
+    if not down
+        elvesRakeWipe(m.rake.translation[1] + m.rake.height, m.leftRake.translation[1] + m.leftRake.height)
+    end if
     return done
 end function
 
@@ -759,14 +805,12 @@ end sub
 sub startSetDown()
     m.setSet = []
     for i = 0 to 9
+        elfReset(i, m.standing[i])
         for each e in [m.leftElves[i], m.rightElves[i]]
             if m.standing[i]
                 e.g.translation = [0, -e.lift]
-                e.g.visible = true
                 moveSprite(e.rod, e.x, e.rodDownY)
                 e.rod.visible = true
-            else
-                e.g.visible = false
             end if
         end for
         if m.standing[i] then m.setSet.push(i)
@@ -779,6 +823,7 @@ end sub
 sub finishSetDown()
     refreshPins()
     refreshScoreboard(m.game.current, m.game.frame)
+    setupRack()
     m.rodsRising = true
     m.rodsRiseStart = m.clock.TotalMilliseconds() / 1000.0
     startAim()

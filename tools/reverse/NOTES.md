@@ -124,10 +124,120 @@ Draw order is creation order:
 
 → `startLift`, `moveRods`, `liftElves`, `moveRake`, `startSetDown` in `GameScene.brs`.
 
-## Still to decode (phase 4)
+## Animation scripts (setup, `0x418274`)
 
-- Elf reactions as the ball approaches: `0x412d2c`, `0x413834`, `0x4146b8`, called once
-  the left ball's y ≤ 330.
-- Hits as the ball passes each close-up row: `0x414e64`.
-- Fall animations: `0x414570` and the `0x458b54`/`0x458e24` tables.
-- Santa's reactions (`0x4176bc`, `0x4176a0`) and the taunts and voices.
+- `0x406724(sprite, "bitmap")` adds a frame.
+- `0x407ad8(sprite, loop, size)` starts a new numbered animation.
+- `0x407b74(sprite, startFrame, repeats, frames, dx, dy, ms)` appends steps: `frames`
+  consecutive frames from `startFrame`, `repeats` times, each held `ms` and moving the
+  sprite by (dx, dy).
+
+Frame lists (every image is 140×260 and they share one origin):
+
+- **Head:** 0 `Elf0`, 1 `ElfSmoke2`, 2 `Elf2` (scared), 3 `ElfHeadBack`, 4–5
+  `BloodyNeck1`/`2`, 6 `ElfHeadBlush`, 7 `ElfFart`, 8–10 `Elf0 Talk`.
+- **Arms:** 0 nothing, 1 flail, 2–3 smoke, 4–5 dance, 6–7 scared, 8–13 three signs (×2),
+  14 slap rear, 15 hold nose.
+- **Body:**
+  - 0 normal, 1 kick, 2 back, 3 rear, 4–5 side-step.
+  - 6 fly, 7 fall back (RX), 8–9 dead.
+  - 10 fly RX, 11 fall back, 12–13 dead RX.
+
+Body animations:
+- **0–3:** knocked down (arc, then dead pose).
+- **4:** side-step dodge: 3 × +30 px, then 3 × −30 px.
+- **5:** dance.
+- **6:** hop.
+
+Other animations: the head blinks; the arms dance; `OneRackerHead` makes the rod fly off with
+a head; Santa has a celebration hop and a walk-away.
+
+Helpers: `0x413490`, `0x412e70` and `0x4134d4` set the head, arms and body frames (both
+views); `0x412f18` cycles arm frames; `0x407820` shows or hides a sprite.
+
+## Elf behaviour
+
+**Scenarios (`0x414890`, `0x41490c`):** at game start the 10 scenarios are shuffled, one
+per frame (`[0x460704]`). Every time the rack is set (`0x415d7c`), the frame's scenario hands
+out roles:
+
+| Scenario | Roles |
+|---|---|
+| 0 | the fart gag (front elf, plus elf 7 or 8) |
+| 1 | everyone says "Hey Santa!" |
+| 2 | critter scene 0 (`0x4163d4`) |
+| 3 | the front elf is the dodger; elf 7 or 8 does solo gag 0 or 1 |
+| 4 | elf 7 or 8 does solo gag 0 |
+| 5 | elf 7 or 8 does solo gag 1 |
+| 6 | everyone does the baby voice |
+| 7 | everyone says "fewer"; elf 7 or 8 does solo gag 2 |
+| 8 | critter scene 1 (`0x4163d4`) |
+| 9 | one of elves 7–9 is "special" |
+
+**Activities:** each elf's activity byte is `[0x460240 + 8·elf]`, assigned by `0x414240`
+in this order:
+
+| Activity | Meaning |
+|---|---|
+| 2 | solo gag |
+| 3 | Hey Santa |
+| 4 | baby |
+| 5 | fewer |
+| 6 | special |
+| 8 | dodger |
+| 7 | fart scenario (everyone else) |
+| 1 | smoking: always the front elf, others 30% |
+| 0 | idle |
+
+**Starting activities:** on a frame's first ball, `0x414024` starts each activity:
+- **1 (smoking):** arms frame 2; then repeatedly: wait 1–3 s, hand to mouth (arms 3) for
+  1.5 s, puff (head 1) for 250 ms.
+- **2:** the solo gag, after 400 ms (`0x4137d0`).
+- **3:** "Hey Santa!" (`0x413b4c`).
+- **4:** baby voice (`0x413e40`).
+- **5:** "fewer" (`0x413f20`).
+- **7:** the fart gag (`0x413d64`).
+- Activities 3, 4, 5 and 7 start after 600 ms.
+
+Every elf also fidgets: x ± 2 px every 1.5–4.5 s (`0x41433c`).
+
+**As the ball comes (left y ≤ 330):**
+- **Dodge (`0x413834`):** if a dodger is set, it's the first ball, and that elf was going to
+  fall, there's a 50% chance it doesn't. The fall count drops by one, the elf plays body
+  animation 4, then `ElvesLaugh.wav`.
+- **Scared (`0x4145a4`):** every standing elf except (first ball and activity 3 or 8),
+  activity 6, or when the ball is in the gutter, gets head 2 and arms cycling 6/7 every
+  100 ms, plus `ElfScream.wav`. 200 ms after the roll ends, survivors go back to normal
+  (`0x414510`).
+
+**Knock-down (`0x414e64`, per close-up row the ball passes):**
+- Each elf in that row that falls goes down immediately, or after the delay table's 500 ms.
+- **The fall (`0x414d30`):** head and arms are hidden. The pose is random from body frames
+  6, 7, 10 or 11. Velocity is (style × direction, −18) px per 30 ms tick with gravity +2
+  (left view ÷ 4). Style is 1 → 0, 2 → 3, 3 → 8 px. The direction is −1 when mirrored.
+- **Landing (`0x414cb4`):** back at its start height; dead pose 8/9, or 12/13 if it flew
+  mirrored.
+
+**Rake back (`0x417a00`):**
+- Lying elves are cropped at the rake bottom + 10.
+- Once the rake bottom is ≤ 210, they're clipped at y=194 and sink by (210 − bottom) / 3.
+- In the left view: crop at the left rake bottom + 2; hide once it's ≤ 224.
+
+**Not used by the code:** `Taunt1b`, `Taunt2b`, `Taunt3b` and `GutterBall2b` are preloaded
+but never played.
+
+→ `Gags.brs`, `Elves.brs`.
+
+## Still to decode
+
+- **4b:**
+  - the solo gags (`0x4137d0`; the rear-slap chain is `0x413af4` → `0x413a8c` →
+    `0x413a48` → `0x413a04` → `0x4138f8`)
+  - Hey Santa (`0x413b4c`), baby (`0x413e40`), fewer (`0x413f20`)
+  - the fart gag (`0x413d64` → `0x413ca0` → `0x413c1c`)
+  - the special elf, probably the head-pop (`0x415848`, `0x4158d8`, `0x415a40`)
+  - the talking head frames (`0x4067e0`)
+- **4c:**
+  - the critter scenes (`0x4163d4`; deer `0x416f5c`, frog `0x415ddc`/`0x416288`, bird
+    `0x415fc8`/`0x4160f4`)
+  - Santa's reactions (`0x4176bc`, `0x4176a0`)
