@@ -13,6 +13,7 @@
   <script type="text/brightscript" uri="pkg:/components/game/Throw.brs" />
   <script type="text/brightscript" uri="pkg:/components/game/Gags.brs" />
   <script type="text/brightscript" uri="pkg:/components/game/Elves.brs" />
+  <script type="text/brightscript" uri="pkg:/components/game/ElfGags.brs" />
   <script type="text/brightscript" uri="pkg:/components/game/GameScene.brs" />
   <children>
     <Rectangle id="pillarbox" width="1280" height="720" color="0x000000FF" />

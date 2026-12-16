@@ -341,9 +341,11 @@ def main(argv=None):
             pcm, rate, bits = wav_to_pcm16(f["data"])
             with open(os.path.join(snd_dir, stem + ".wav"), "wb") as fh:
                 fh.write(pcm)
+            frames = (len(pcm) - 44) // 2   # 16-bit mono after conversion
             manifest["sounds"][stem] = {
                 "file": "pkg:/sounds/%s.wav" % stem,
                 "original": f["name"], "orig_rate": rate, "orig_bits": bits,
+                "ms": int(frames * 1000 / TARGET_RATE),   # length, for lip-sync
             }
 
     with open(os.path.join(args.roku_dir, "assets.json"), "w") as fh:

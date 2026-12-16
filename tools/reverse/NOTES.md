@@ -228,15 +228,46 @@ but never played.
 
 → `Gags.brs`, `Elves.brs`.
 
+## Gags (phase 4b)
+
+On a frame's first ball (`[0x4605bc]` = ball in frame, 0 or 1; advanced by `0x417f74`),
+`0x414024` starts each elf's activity after a delay: smoking 1000–3000 ms, sign 400 ms,
+everything else 600 ms. Every step below is a sprite timer (`0x4077c4(sprite, 0, ms, next)`).
+
+Helpers:
+- `0x412e70(elf, f)` arms frame; `0x413490(elf, f)` head frame; `0x4134d4` body frame
+  (each sets the right and the left view).
+- `0x407858(sprite, ms, first, count)` cycles `count` frames from `first` every `ms`
+  (`0x412f18` for arms, `0x412ec8` for heads).
+- `0x41353c(elf, anim, cb)` body animation; `0x4135ac(elf, anim, cb)` arms animation.
+- Talking: `0x407774(head, ms)` / `0x40d100` (play a voice then talk) set `[+0x1cc]` = ms
+  (0 → 160) and start `0x4076e8`, which flips `[+0x3c]` between 0 and 1 every ms, using
+  the frame's talking twin (`Elf0` ↔ `Elf0 Talk`). `0x40779c` stops it.
+
+| Activity | Chain | What happens |
+| --- | --- | --- |
+| 2 sign | `0x4137d0` | arms cycle `Sign1a/1b`, `2a/2b` or `3/3b` (8 + 2·gagType) every 400 ms |
+| 3 Hey Santa | `0x413b4c` → `0x413af4` → `0x413a8c` → `0x413a48` → `0x413a04` → `0x4138f8` → `0x4138a0` → back to `0x413a48` | elf 9 says HeySanta; after 1000 ms all turn round (head 3, body 2); 700 ms later a shared deadline is set 3000–4500 ms ahead, slap counter = 0, arms 14; 700 ms: body 3; then slaps (arms 14 / 0, 150 ms each) every 1000–1600 ms. Each slap plays SlapAss, or WhosyrDaddy once the deadline has passed (deadline then reset). Elf 9 plays ElvesLaugh on the first slap |
+| 4 baby | `0x413e40`, loop `0x413de4` | elf 9 sings ElfBaby; the others mouth along for 1000 ms (`0x413e18` stops it). All dance: body anim 5 + arms anim 0 (2000 ms), then again |
+| 5 fewer | `0x413f20` / `0x413ee4` | elf 9 says Fewer every 2300 ms; elves 0–8 not holding a sign mouth along for 1850 ms, stop, again 100 ms later |
+| 7 fart | `0x413d64` → `0x413d20` → `0x413d08`; others `0x413dca` → `0x413ca0` → `0x413c1c` → `0x413bd8` → `0x413bac` | fart elf (`0x4606dc` = 9): fart.wav, head 7; 450 ms: head 2 + body anim 6 (hop); 1000 ms: head 6 (blush). Others: 1200 ms; the partner (`0x4606e0`) says ElliotFarted; 1000 ms: partner laughs (ElvesLaugh), the rest talk at 100 ms; 560 ms: stop; 250–1450 ms: arms 15 (hold nose) |
+| 6 special | `0x415a68` → 450 ms → `0x415a40` → 400 ms → `0x4158d8` | see below |
+
+**The special elf (head-pop).** `0x4158d8` is the rods letting go after a set-down. For
+each standing elf with activity 6:
+- first ball (fresh rack): `0x413ffc` (arms 0, head cycles `BloodyNeck1/2` every 170 ms),
+  its rod switches to `OneRackerHead` and runs anim 0 (up 8, down 8, hold 200 ms) with
+  Bounce.wav; `0x415848` repeats that twice more, then runs anim 1 (up 8, hold 200 ms,
+  then 24 × 12 px up every 30 ms) with HeadPop.wav. Its left-view rod is left out of the
+  normal rise (`0x4157d8`). Rackpins.wav is skipped that time.
+- second ball: `0x41523c(i, 1)` shows `OneRackerHead` straight away and the rod rises
+  normally, still holding the head; the neck keeps bleeding.
+The lift (`0x415b80`) puts every rod back to frame 0.
+
+→ `ElfGags.brs`.
+
 ## Still to decode
 
-- **4b:**
-  - the solo gags (`0x4137d0`; the rear-slap chain is `0x413af4` → `0x413a8c` →
-    `0x413a48` → `0x413a04` → `0x4138f8`)
-  - Hey Santa (`0x413b4c`), baby (`0x413e40`), fewer (`0x413f20`)
-  - the fart gag (`0x413d64` → `0x413ca0` → `0x413c1c`)
-  - the special elf, probably the head-pop (`0x415848`, `0x4158d8`, `0x415a40`)
-  - the talking head frames (`0x4067e0`)
 - **4c:**
   - the critter scenes (`0x4163d4`; deer `0x416f5c`, frog `0x415ddc`/`0x416288`, bird
     `0x415fc8`/`0x4160f4`)

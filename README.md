@@ -17,7 +17,7 @@ written in BrightScript + SceneGraph and built around the game's original art an
 | 2 | Lane screen laid out from the original layout data + multiplayer-ready scoring | ✅ |
 | 3 | Aim sweep, throw, ball roll, knock-down, pinsetter and sweeper, all taken from the original's code | ✅ |
 | 4a | Elves fly and get knocked out, scared reactions, the dodge, smoking, fidgeting, rake wipes them into the pit | ✅ |
-| 4b | The 10 per-frame gag scenarios with voices (Hey Santa, the fart gag, the rear slap, the head-pop…) | ⏳ |
+| 4b | The 10 per-frame gag scenarios with voices (Hey Santa, the fart gag, the rear slap, the head-pop…) | ✅ |
 | 4c | Critter scenes (deer, frog, bird) and Santa's reactions | ⏳ |
 | 5 | Scoring, title screen, menus | ⏳ |
 | 6 | Multiplayer (see below) | ⏳ |
@@ -163,6 +163,7 @@ tests/
   scoring_test.brs    off-device scoring tests
   throw_test.brs      off-device aim / ball roll / knock-down tests
   gags_test.brs       off-device gag scenario / elf activity tests
+  elfgags_test.brs    off-device gag animation script tests
 tools/
   reverse/            disassembly helper + notes on the original's logic
   extract_assets.py   exe -> PNG/WAV
@@ -181,4 +182,5 @@ cd tests
 brs ../roku/components/game/Scoring.brs scoring_test.brs
 brs ../roku/components/game/Throw.brs throw_test.brs
 brs ../roku/components/game/Throw.brs ../roku/components/game/Gags.brs gags_test.brs
+brs ../roku/components/game/ElfGags.brs elfgags_test.brs
 ```

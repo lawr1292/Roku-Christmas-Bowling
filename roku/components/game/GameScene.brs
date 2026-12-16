@@ -339,7 +339,7 @@ end sub
 ' One preloaded SoundEffect per original sound we use
 sub buildSounds()
     m.sfx = {}
-    for each name in ["BowlDrop", "pins", "GutterBall", "rackpins", "RackPins2", "gameovr", "ElfScream", "ElvesLaugh"]
+    for each name in ["BowlDrop", "pins", "GutterBall", "rackpins", "RackPins2", "gameovr", "ElfScream", "ElvesLaugh", "HeySanta", "SlapAss", "whosyrdaddy", "ElliotFarted", "fart", "elfbaby", "fewer", "HeadPop", "bounce"]
         info = m.assets.sounds[name]
         if info <> invalid
             s = m.top.createChild("SoundEffect")
@@ -352,6 +352,7 @@ sub buildSounds()
 end sub
 
 sub playSound(name as string)
+    if m.soundLog <> invalid then m.soundLog.push(name)   ' tests
     s = m.sfx[name]
     if s <> invalid then s.control = "play"
 end sub
@@ -398,15 +399,19 @@ sub newGame(numPlayers as integer)
     m.leftRake.translation = [m.leftRake.translation[0], m.leftRakeY]
     ' a fresh shuffle of the 10 per-frame gag scenarios
     m.scenarios = Gag_ShuffleScenarios()
+    resetGags()
     resetElfStates()
     for i = 0 to 9
         elfReset(i, true)
         for each e in [m.leftElves[i], m.rightElves[i]]
             moveSprite(e.rod, e.x, e.rodUpY)
             e.rod.visible = false
+            e.rodHead.visible = false
         end for
     end for
     m.rodsRising = false
+    m.rodScript = invalid
+    m.headPop = invalid
     setSprite(m.santa, "Santa1")
     setSantaY(m.santaDownY)
     refreshPins()
@@ -427,6 +432,7 @@ sub setupRack()
         st.activity = Gag_Activity(m.roles, i, Rnd(100) - 1)
         if m.standing[i]
             if m.firstBall and st.activity = 1 then elfStartSmoking(i)
+            if m.firstBall then gagStart(i)
             elfStartFidget(i)
         end if
     end for
@@ -718,6 +724,14 @@ sub startLift()
         startSweep()
         return
     end if
+    ' a head still going up on its rod is gone by now
+    if m.rodScript <> invalid
+        for each e in [m.leftElves[m.rodScript.elf], m.rightElves[m.rodScript.elf]]
+            e.rodHead.visible = false
+        end for
+        m.rodScript = invalid
+        m.headPop = invalid
+    end if
     for each i in m.liftSet
         elfReset(i, true)
         for each e in [m.leftElves[i], m.rightElves[i]]
@@ -739,6 +753,7 @@ function moveRods(t as float, set as object, down as boolean) as boolean
     for each i in set
         for each e in [m.leftElves[i], m.rightElves[i]]
             moveSprite(e.rod, e.x, e.rodUpY + (e.rodDownY - e.rodUpY) * f)
+            e.rodHead.translation = e.rod.translation
         end for
     end for
     return off >= mach.rodTravel
@@ -796,6 +811,7 @@ sub afterSweep()
     if r.resetPins
         for i = 0 to 9
             m.standing[i] = true
+            m.headless[i] = false
         end for
     end if
     enterState("preSetDown")
@@ -824,6 +840,11 @@ sub finishSetDown()
     refreshPins()
     refreshScoreboard(m.game.current, m.game.frame)
     setupRack()
+    ' rods let go; the special elf's may keep its head (ElfGags.brs)
+    m.riseSet = []
+    for each i in m.setSet
+        if not gagRodsLetGo(i) then m.riseSet.push(i)
+    end for
     m.rodsRising = true
     m.rodsRiseStart = m.clock.TotalMilliseconds() / 1000.0
     startAim()
@@ -831,11 +852,13 @@ end sub
 
 sub updateRisingRods()
     t = m.clock.TotalMilliseconds() / 1000.0 - m.rodsRiseStart
-    if moveRods(t, m.setSet, false)
+    if moveRods(t, m.riseSet, false)
         m.rodsRising = false
-        for each i in m.setSet
-            m.leftElves[i].rod.visible = false
-            m.rightElves[i].rod.visible = false
+        for each i in m.riseSet
+            for each e in [m.leftElves[i], m.rightElves[i]]
+                e.rod.visible = false
+                e.rodHead.visible = false
+            end for
         end for
     end if
 end sub

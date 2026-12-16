@@ -24,7 +24,7 @@ end function
 function ElfPreload() as object
     return {
         body: [0, 4, 6, 7, 8, 9, 10, 11, 12, 13]
-        head: [0, 1, 2]
+        head: [0, 1, 2, 8]
         arms: [0, 2, 3, 6, 7]
     }
 end function
@@ -107,6 +107,9 @@ function addElf(parent as object, x as float, feetY as float, scale as float) as
     e.rodUpY = e.rodDownY - mach.rodTravel * scale
     e.rod = addSprite(g, "OneRacker", x, e.rodUpY, scale)
     e.rod.visible = false
+    ' the special elf's rod, taking its head with it
+    e.rodHead = addSprite(g, "OneRackerHead", x, e.rodUpY, scale)
+    e.rodHead.visible = false
     e.lift = mach.rodTravel * scale
     return e
 end function
@@ -115,7 +118,7 @@ end function
 ' Per-elf state, drawn to both views
 ' ---------------------------------------------------------------------------
 function newElfState() as object
-    return { fall: invalid, lying: false, scared: false, dodge: invalid, smoke: invalid, fidgetNext: -1, jx: 0, activity: 0 }
+    return { fall: invalid, lying: false, scared: false, dodge: invalid, smoke: invalid, fidgetNext: -1, jx: 0, activity: 0, scripts: {}, cycles: {}, talk: invalid, gx: 0, gy: 0 }
 end function
 
 sub resetElfStates()
@@ -145,6 +148,7 @@ end sub
 
 ' Back to standing normally (new rack, or survivors set back down)
 sub elfReset(i as integer, visible as boolean)
+    gagForget(i)
     m.elfState[i] = newElfState()
     for each e in [m.leftElves[i], m.rightElves[i]]
         e.g.translation = [0, 0]
@@ -157,6 +161,8 @@ sub elfReset(i as integer, visible as boolean)
         e.head.g.visible = true
         e.arms.g.visible = true
     end for
+    ' a headless elf stays headless until the next fresh rack
+    if m.headless[i] then elfCycle(i, "head", 4, 2, GagTimes().neckMs)
 end sub
 
 ' ---------------------------------------------------------------------------
@@ -170,6 +176,10 @@ sub elfStartFall(i as integer, vx as integer, delayMs as integer)
     st.dodge = invalid
     st.smoke = invalid
     st.fidgetNext = -1
+    st.scripts = {}
+    st.cycles = {}
+    st.talk = invalid
+    gagForget(i)
     ' one of the four flying poses: fly or fall back, plain or mirrored
     pose = 6
     if Rnd(2) = 1 then pose = 10
@@ -218,6 +228,7 @@ end sub
 ' Every tick
 ' ---------------------------------------------------------------------------
 sub elvesTick()
+    gagsTick()
     t = nowSec()
     mo = ElfMotion()
     for i = 0 to 9
@@ -228,7 +239,7 @@ sub elvesTick()
         end if
         if st.dodge <> invalid then updateDodge(i, st, t, mo)
         if st.smoke <> invalid then updateSmoke(i, st, t, mo)
-        if st.fidgetNext > 0 and t >= st.fidgetNext and st.fall = invalid and st.dodge = invalid
+        if st.fidgetNext > 0 and t >= st.fidgetNext and st.fall = invalid and st.dodge = invalid and st.scripts.count() = 0
             st.jx = randRange(-2, 2)
             elfOffset(i, st.jx, 0)
             elfStartFidget(i)
