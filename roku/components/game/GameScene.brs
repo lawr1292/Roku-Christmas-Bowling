@@ -609,7 +609,7 @@ sub setBallLayer(layer as integer)
     m.ballR.layer = layer
     rowStart = [0, 4, 7, 9, 10]
     if layer = 4
-        placeBall(m.leftView, m.ballL.group, m.leftView.getChildCount() - 2)
+        ballBehindSanta()
     else
         placeBall(m.leftView, m.ballL.group, m.leftElfBase - 1)
     end if
@@ -619,6 +619,27 @@ sub setBallLayer(layer as integer)
     for i = 0 to 9
         if m.falls[i] and rowOf[i] >= layer and m.standing[i] then knockDown(i)
     end for
+end sub
+
+' Front layer (left view): above the elves and scenery, just behind Santa
+sub ballBehindSanta()
+    v = m.leftView
+    ball = m.ballL.group
+    for i = 0 to v.getChildCount() - 1
+        if v.getChild(i).isSameNode(ball)
+            v.removeChildIndex(i)
+            exit for
+        end if
+    end for
+    first = v.getChildCount()
+    for i = 0 to v.getChildCount() - 1
+        c = v.getChild(i)
+        for each name in m.santaPosters
+            p = m.santaPosters[name]
+            if p <> invalid and c.isSameNode(p) and i < first then first = i
+        end for
+    end for
+    v.insertChild(ball, first)
 end sub
 
 ' Move the ball to position `want` among the view's other children
