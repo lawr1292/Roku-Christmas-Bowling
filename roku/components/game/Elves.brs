@@ -195,11 +195,23 @@ sub elfStartFall(i as integer, vx as integer, delayMs as integer)
 end sub
 
 sub elfStartScared(i as integer)
+    elfStopActivity(i)
     st = m.elfState[i]
     st.smoke = invalid
     st.scared = true
     st.scaredT0 = nowSec()
     elfFrame(i, "head", 2)
+end sub
+
+' The original's 0x4141d0, run first when an elf gets scared: its timers and
+' animations stop (dance, sign, slaps, chant), arms go down, mouth stops
+sub elfStopActivity(i as integer)
+    gagForget(i)
+    st = m.elfState[i]
+    st.scripts = {}
+    st.cycles = {}
+    elfStopTalk(i)
+    elfFrame(i, "arms", 0)
 end sub
 
 sub elfStopScared(i as integer)

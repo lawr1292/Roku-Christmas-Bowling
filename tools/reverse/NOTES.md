@@ -210,8 +210,10 @@ Every elf also fidgets: x ± 2 px every 1.5–4.5 s (`0x41433c`).
   fall, there's a 50% chance it doesn't. The fall count drops by one, the elf plays body
   animation 4, then `ElvesLaugh.wav`.
 - **Scared (`0x4145a4`):** every standing elf except (first ball and activity 3 or 8),
-  activity 6, or when the ball is in the gutter, gets head 2 and arms cycling 6/7 every
-  100 ms, plus `ElfScream.wav`. 200 ms after the roll ends, survivors go back to normal
+  activity 6, or when the ball is in the gutter, first stops what it was doing
+  (`0x4141d0`: body, head and arms animations and timers stopped, arms frame 0, talking
+  off), then gets head 2 and arms cycling 6/7 every 100 ms, plus `ElfScream.wav`. (The
+  test also ORs in `rand() % 2 < 0`, which is never true.) 200 ms after the roll ends, survivors go back to normal
   (`0x414510`).
 
 **Knock-down (`0x414e64`, per close-up row the ball passes):**
