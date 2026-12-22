@@ -68,6 +68,13 @@ sub resetGags()
     end for
     m.slapDeadline = 0
     m.slapCount = 0
+    ' taunts (0x412740 / 0x4125f0 at game start)
+    m.tauntOnce1b = false
+    m.taunt2Count = 0
+    m.taunt2Used = [false, false]
+    m.tauntedThisBall = false
+    m.aiming = false
+    m.tauntCheckAt = -1
 end sub
 
 ' Anything this elf was doing on a timer stops
@@ -159,7 +166,7 @@ sub runGag(i as integer, action as string)
 
     ' --- Hey Santa (0x413b4c and on) ---
     else if action = "hey"
-        if i = 9 then elfSpeak(i, "HeySanta", 0)
+        if i = 9 then elfSpeak(i, "HeySanta", 100)
         gagLater(i, tm.heyTurnMs, "heyTurn")
     else if action = "heyTurn"
         elfStopTalk(i)
@@ -181,7 +188,7 @@ sub runGag(i as integer, action as string)
         elfFrame(i, "body", 3)
         gagLater(i, tm.slapMs, "slap")
     else if action = "slap"
-        if m.slapCount = 0 and i = 9 then playSound("ElvesLaugh")
+        if m.slapCount = 0 and i = 9 then elfSpeak(i, "ElvesLaugh", 100)
         elfFrame(i, "arms", 14)
         elfFrame(i, "body", 3)
         if nowSec() >= m.slapDeadline
@@ -200,7 +207,7 @@ sub runGag(i as integer, action as string)
     ' --- Baby (0x413e40, looped by 0x413de4) ---
     else if action = "baby"
         if i = 9
-            elfSpeak(i, "elfbaby", 0)
+            elfSpeak(i, "elfbaby", 100)
         else
             elfTalk(i, 0, -1)
             gagLater(i, 1000, "shush")
@@ -217,7 +224,7 @@ sub runGag(i as integer, action as string)
     ' --- Fewer (0x413f20 / 0x413ee4) ---
     else if action = "fewer"
         if i = 9
-            elfSpeak(i, "fewer", 0)
+            elfSpeak(i, "fewer", 100)
             gagLater(i, tm.fewerMs, "fewer")
         else if st.activity <> 2
             elfTalk(i, 0, -1)
@@ -243,7 +250,7 @@ sub runGag(i as integer, action as string)
     else if action = "blush"
         elfFrame(i, "head", 6)
     else if action = "fartHeard"
-        if i = m.roles.fartPartner then elfSpeak(i, "ElliotFarted", 0)
+        if i = m.roles.fartPartner then elfSpeak(i, "ElliotFarted", 100)
         gagLater(i, tm.fartLaughMs, "fartLaugh")
     else if action = "fartLaugh"
         if i = m.roles.fartPartner
@@ -257,6 +264,12 @@ sub runGag(i as integer, action as string)
         gagLater(i, randRange(tm.noseMs[0], tm.noseMs[1]), "nose")
     else if action = "nose"
         if i <> m.roles.fart then elfFrame(i, "arms", 15)
+
+    ' --- taunts (0x4124a4) ---
+    else if action = "taunt1b"
+        elfSpeak(i, "taunt1b", 100)
+    else if action = "gutterTaunt"
+        elfSpeak(i, "gutterball2b", 0)
     end if
 end sub
 
@@ -417,4 +430,69 @@ sub scriptTick(i as integer, layerName as string, s as object, t as float)
         st.scripts.delete(layerName)
         if s.done <> "" then runGag(i, s.done)
     end if
+end sub
+
+' ---------------------------------------------------------------------------
+' Taunts. The front-most standing elf (from elf 9 down, never the special
+' elf) mouths off on a frame's second ball:
+'   - after the roll (0x4124f8): GutterBall2b after a gutter ball, every
+'     time; otherwise Taunt1b, once a game. 1200 ms after the roll (800 for
+'     the gutter one); Santa waits that + 1500 ms longer
+'   - while you take your time aiming (0x412768 -> 0x4126f8 -> 0x412618):
+'     5 s into the aim, Taunt2b or Taunt3b, each once a game
+' Only one taunt per ball.
+' ---------------------------------------------------------------------------
+function tauntElf() as integer
+    for i = 9 to 0 step -1
+        if m.standing[i] and m.elfState[i].activity <> 6 then return i
+    end for
+    return -1
+end function
+
+' Returns the extra delay (ms) before Santa reacts
+function tauntAfterRoll() as integer
+    if m.firstBall or m.tauntedThisBall then return 0
+    k = 0
+    if m.gutterSeen then k = 1
+    if k = 0 and m.tauntOnce1b then return 0
+    i = tauntElf()
+    if i < 0 then return 0
+    if k = 0 then m.tauntOnce1b = true
+    m.tauntedThisBall = true
+    delayMs = 1200 - 400 * k
+    if k = 0 then gagLater(i, delayMs, "taunt1b") else gagLater(i, delayMs, "gutterTaunt")
+    return delayMs + 1500
+end function
+
+' The rods are up after a set-down: the aim clock starts
+sub tauntBallStart()
+    m.aiming = true
+    m.aimT0 = nowSec()
+    m.tauntCheckAt = -1
+    if not m.firstBall then m.tauntCheckAt = m.aimT0 + 1.0
+end sub
+
+sub tauntTick()
+    if m.tauntCheckAt < 0 or nowSec() < m.tauntCheckAt then return
+    m.tauntCheckAt = -1
+    if not m.aiming then return
+    if nowSec() - m.aimT0 >= 5.0
+        tauntWhileAiming()
+    else
+        m.tauntCheckAt = nowSec() + 1.0
+    end if
+end sub
+
+sub tauntWhileAiming()
+    if m.taunt2Count >= 2 then return
+    i = tauntElf()
+    if i < 0 then return
+    k = Rnd(2) - 1
+    while m.taunt2Used[k]
+        k = (k + 1) mod 2
+    end while
+    m.taunt2Used[k] = true
+    m.taunt2Count = m.taunt2Count + 1
+    if k = 0 then elfSpeak(i, "taunt2b", 100) else elfSpeak(i, "taunt3b", 100)
+    m.tauntedThisBall = true
 end sub

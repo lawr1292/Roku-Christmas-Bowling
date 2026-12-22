@@ -229,8 +229,8 @@ Every elf also fidgets: x ± 2 px every 1.5–4.5 s (`0x41433c`).
 - Once the rake bottom is ≤ 210, they're clipped at y=194 and sink by (210 − bottom) / 3.
 - In the left view: crop at the left rake bottom + 2; hide once it's ≤ 224.
 
-**Not used by the code:** `Taunt1b`, `Taunt2b`, `Taunt3b` and `GutterBall2b` are preloaded
-but never played.
+The taunt sounds (`Taunt1b`, `Taunt2b`, `Taunt3b`, `GutterBall2b`) are played through tables;
+see "Taunts" below.
 
 → `Gags.brs`, `Elves.brs`.
 
@@ -273,9 +273,46 @@ The lift (`0x415b80`) puts every rod back to frame 0.
 
 → `ElfGags.brs`.
 
+## Santa (phase 4c)
+
+Santa's frames: 0 `Santa1`, 1 `Santa2`, 2 `SantaJoy`, 3 `SantaWalkBack`. Home spot (layout):
+(100, 610), mostly below the screen. `0x406c00` puts a sprite back on its home spot.
+
+- **Next ball (`0x418008` → `0x4178c4`):** home, frame 0, then moves (0, −6) per 60 ms tick,
+  72 px up (the aiming spot).
+- **Throw (`0x4177f0`, from OK):** moves (0, −10) per 30 ms tick, 100 px up. Per step
+  (`0x417770`): once 60 px up, frame 1 and the ball is thrown (`0x41753c`). At the top
+  (`0x417748`), 800 ms later frame 0 (`0x417734`).
+- **After the roll (`0x416b00`):** `[delay + 500 ms]` → `0x4128d4`: `0x4176bc`, then 1000 ms
+  later the pinsetter (`0x415600`). `0x4176bc`: if no elf is standing (`0x412c30`, a strike or
+  spare), anim 0 (hop, frame 2: 4 × −5 px, 4 × +5 px, 30 ms each, then 30 ms) with
+  `HoHoHo.wav`, then `0x4176a0`; otherwise straight to `0x4176a0`. `0x4176a0`: 300 ms →
+  `0x41768c`: anim 1 (walk back, frame 3: 4 × +8 px at 30 ms, then 140 ms).
+
+→ `Santa.brs`.
+
+## Taunts (phase 4c)
+
+The taunt sounds are used after all, through tables: `0x458874` = [`Taunt1b`,
+`GutterBall2b`], `0x45887c` = [`Taunt2b`, `Taunt3b`]. The speaker is the first standing elf
+counting down from 9 that isn't the special elf (activity 6). `[0x460690]` = taunted this
+ball (cleared at each aim start, `0x412768`).
+
+- **After the second ball (`0x4124f8`, gives the delay above):** k = 1 if the ball was in
+  the gutter (`[0x460597]`), else 0. k = 0 only once a game (`[0x460698]`); k = 1 every
+  time. The elf says table[k] 1200 − 400·k ms later (talk 100 ms for k = 0, 160 for k = 1),
+  and the delay is that + 1500 ms.
+- **While aiming the second ball (`0x412768`):** a 1 s timer (`0x4126f8`); if still aiming
+  (`[0x45886d]`, cleared on the throw) and 5000 ms have passed, `0x412618`: at most twice a
+  game (`[0x4606a4]`), a random line not yet used, talk 100 ms.
+
+Every elf voice line in the original (`0x40d100` callers) talks at 100 ms; only the
+mouthing-along (`0x407774(head, 0)`) uses the default 160 ms.
+
+→ `ElfGags.brs` (`taunt*`).
+
 ## Still to decode
 
 - **4c:**
   - the critter scenes (`0x4163d4`; deer `0x416f5c`, frog `0x415ddc`/`0x416288`, bird
     `0x415fc8`/`0x4160f4`)
-  - Santa's reactions (`0x4176bc`, `0x4176a0`)

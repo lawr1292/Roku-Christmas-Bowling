@@ -18,7 +18,7 @@ written in BrightScript + SceneGraph and built around the game's original art an
 | 3 | Aim sweep, throw, ball roll, knock-down, pinsetter and sweeper, all taken from the original's code | ✅ |
 | 4a | Elves fly and get knocked out, scared reactions, the dodge, smoking, fidgeting, rake wipes them into the pit | ✅ |
 | 4b | The 10 per-frame gag scenarios with voices (Hey Santa, the fart gag, the rear slap, the head-pop…) | ✅ |
-| 4c | Critter scenes (deer, frog, bird) and Santa's reactions | ⏳ |
+| 4c | Santa's walk, hop and HoHoHo, the elf taunts ✅; critter scenes (deer, frog, bird) ⏳ | ⏳ |
 | 5 | Scoring, title screen, menus | ⏳ |
 | 6 | Multiplayer (see below) | ⏳ |
 

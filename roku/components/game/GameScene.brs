@@ -24,12 +24,6 @@ function ElfPlacement() as object
     }
 end function
 
-' Santa's spots. While aiming, only his hat and head peek up at the bottom of
-' the lane, below the arrows (measured from the original). He rises to throw
-' and sinks back before the pinsetter runs.
-function SantaStand() as object
-    return { x: 100, y: 416, aimY: 540 }
-end function
 
 ' Elves in the original's numbering (as the pin map's ElfMarker00..09):
 ' back row right to left, then the next rows right to left, front elf last.
@@ -50,12 +44,8 @@ function Timing() as object
         step: 0.04           ' one engine tick (aim sweep, rake, rods)
         ballStep: 0.048      ' ball tick: a touch slower than the original's, as
                              ' the lane looks longer on a TV
-        rise: 0.3            ' OK pressed -> Santa rises into view
-        windup: 0.45         ' OK pressed -> ball leaves Santa's hand
-        throwPose: 0.95      ' OK pressed -> Santa drops the follow-through pose
-        settle: 0.5          ' ball gone -> Santa reacts
-        joy: 1.4             ' Santa celebrates a strike
-        beforeLift: 1.0      ' then the pinsetter starts
+        settle: 0.5          ' ball gone -> Santa reacts (plus any taunt)
+        react: 1.0           ' Santa reacts -> pinsetter
         liftPause: 0.4       ' rods hold the standing elves before lifting
         sweepPause: 0.3      ' rake waits at the front before raking back
         afterSweep: 0.1
@@ -146,10 +136,6 @@ end function
 ' Move a poster so it's centred on (cx, cy)
 sub moveSprite(p as object, cx as float, cy as float)
     p.translation = [cx - p.width / 2, cy - p.height / 2]
-end sub
-
-sub setSantaY(cy as float)
-    moveSprite(m.santa, SantaStand().x, cy)
 end sub
 
 ' A ball: one Group holding a Poster for every size it uses, all loaded up
@@ -250,10 +236,7 @@ sub buildLeftView()
     addLaid(v, "LeftSceneTopL", "LeftSceneTop")
     addLaid(v, "LeftSceneTopR", "LeftSceneTopRX")
 
-    stand = SantaStand()
-    m.santaUpY = stand.y
-    m.santaDownY = stand.aimY
-    m.santa = addSprite(v, "Santa1", stand.x, m.santaDownY)
+    santaBuild(v)
 end sub
 
 sub buildRightView()
@@ -345,7 +328,7 @@ end sub
 ' One preloaded SoundEffect per original sound we use
 sub buildSounds()
     m.sfx = {}
-    for each name in ["BowlDrop", "pins", "GutterBall", "rackpins", "RackPins2", "gameovr", "ElfScream", "ElvesLaugh", "HeySanta", "SlapAss", "whosyrdaddy", "ElliotFarted", "fart", "elfbaby", "fewer", "HeadPop", "bounce"]
+    for each name in ["BowlDrop", "pins", "GutterBall", "rackpins", "RackPins2", "gameovr", "ElfScream", "ElvesLaugh", "HeySanta", "SlapAss", "whosyrdaddy", "ElliotFarted", "fart", "elfbaby", "fewer", "HeadPop", "bounce", "HoHoHo", "taunt1b", "gutterball2b", "taunt2b", "taunt3b"]
         info = soundInfo(name)
         if info <> invalid
             s = m.top.createChild("SoundEffect")
@@ -382,11 +365,10 @@ end sub
 ' the result.
 '
 '   aim         light sweeps across the arrows; OK locks it
-'   throw       Santa rises and lets go
+'   throw       Santa walks up; 60 px up he lets go (Santa.brs)
 '   roll        ball rolls (both views) step by step; elves fall as it passes
-'   settle      then Santa reacts
-'   joy         (strike) Santa celebrates
-'   prelift     Santa sinks; pause
+'   settle      500 ms (plus any elf taunt), then Santa reacts
+'   react       Santa hops (all down) and walks back; 1 s, then
 '   rodsDown    rods come down onto the elves still standing
 '   rodsHold    ...grab them
 '   rodsUp      ...and lift them out of the way
@@ -422,8 +404,7 @@ sub newGame(numPlayers as integer)
     m.rodsRising = false
     m.rodScript = invalid
     m.headPop = invalid
-    setSprite(m.santa, "Santa1")
-    setSantaY(m.santaDownY)
+    santaNextBall()
     refreshPins()
     refreshScoreboard(m.game.current, m.game.frame)
     setupRack()
@@ -434,6 +415,7 @@ end sub
 ' activities (the original's 0x41490c), and on a frame's first ball start
 ' what they do while you aim
 sub setupRack()
+    m.tauntedThisBall = false   ' one taunt per ball
     m.firstBall = (m.game.ball = 0)
     scenario = m.scenarios[m.game.frame]
     ' testing: launch with ?gag=N to get scenario N every frame
@@ -522,28 +504,28 @@ sub throwBall(forceState = -1 as integer)
     m.bowler = m.game.current
     m.bowlFrame = m.game.frame
     m.rodsRising = false
-    setSprite(m.santa, "Santa1")
+    m.aiming = false
+    santaThrow()
     enterState("throw")
 end sub
 
 sub onTick()
     elvesTick()
+    santaTick()
+    tauntTick()
     t = stateTime()
     if m.rodsRising then updateRisingRods()
     if m.state = "aim"
         showAim(aimStateAt(t).state)
     else if m.state = "throw"
-        f = t / m.T.rise
-        if f > 1 then f = 1
-        setSantaY(m.santaDownY + (m.santaUpY - m.santaDownY) * f)
-        if t >= m.T.rise then setSprite(m.santa, "Santa2")
-        if t >= m.T.windup
+        ' the ball leaves when Santa is 60 px up (0x417770)
+        if santaRisen() >= SantaMoves().throwAt
+            santaFrame("Santa2")
             playSound("BowlDrop")
             enterState("roll")
             m.rollStart = m.clock.TotalMilliseconds() / 1000.0
         end if
     else if m.state = "roll"
-        if t >= m.T.throwPose - m.T.windup then setSprite(m.santa, "Santa1")
         n = Int(t / m.T.ballStep)
         while m.rollShown < n and m.rollShown < m.roll.count() - 1
             m.rollShown = m.rollShown + 1
@@ -558,24 +540,12 @@ sub onTick()
                 if m.standing[i] then elfStopScared(i)
             end for
         end if
-        if t >= m.T.settle
-            if m.lastResult.strike
-                setSprite(m.santa, "SantaJoy")
-                enterState("joy")
-            else
-                enterState("prelift")
-            end if
+        if t >= m.T.settle + m.tauntDelay
+            santaReact(fallenTotal() = 10)
+            enterState("react")
         end if
-    else if m.state = "joy"
-        if t >= m.T.joy
-            setSprite(m.santa, "Santa1")
-            enterState("prelift")
-        end if
-    else if m.state = "prelift"
-        f = t / m.T.beforeLift
-        if f > 1 then f = 1
-        setSantaY(m.santaUpY + (m.santaDownY - m.santaUpY) * f)
-        if t >= m.T.beforeLift then startLift()
+    else if m.state = "react"
+        if t >= m.T.react then startLift()
     else if m.state = "rodsDown"
         moved = moveRods(t, m.liftSet, true)
         if moved then enterState("rodsHold")
@@ -718,8 +688,19 @@ sub endRoll()
         refreshScoreboard(m.bowler, m.bowlFrame)
     end if
     refreshBallMarkers()
+    ' an elf may taunt after the second ball (0x4124f8)
+    m.tauntDelay = tauntAfterRoll() / 1000.0
     enterState("settle")
 end sub
+
+' Elves down right now (the original's 0x412c30 counts those standing)
+function fallenTotal() as integer
+    n = 0
+    for i = 0 to 9
+        if not m.standing[i] then n = n + 1
+    end for
+    return n
+end function
 
 ' ---------------------------------------------------------------------------
 ' Pinsetter and sweeper
@@ -727,7 +708,6 @@ end sub
 
 ' Lift the elves still standing, if any; otherwise straight to the sweep
 sub startLift()
-    setSantaY(m.santaDownY)
     m.liftSet = []
     for i = 0 to 9
         if m.standing[i] then m.liftSet.push(i)
@@ -826,6 +806,8 @@ sub afterSweep()
             m.headless[i] = false
         end for
     end if
+    ' the next ball: Santa back home and walking up (0x418008 -> 0x4178c4)
+    santaNextBall()
     enterState("preSetDown")
 end sub
 
@@ -872,6 +854,8 @@ sub updateRisingRods()
                 e.rodHead.visible = false
             end for
         end for
+        ' rods are up: the next ball's aim taunt clock starts (0x415780 -> 0x412768)
+        tauntBallStart()
     end if
 end sub
 

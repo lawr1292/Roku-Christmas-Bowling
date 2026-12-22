@@ -313,7 +313,7 @@ sub updateDodge(i as integer, st as object, t as float, mo as object)
         elfFrame(i, "body", 0)
         elfOffset(i, st.jx, 0)
         st.dodge = invalid
-        playSound("ElvesLaugh")
+        elfSpeak(i, "ElvesLaugh", 100)   ' 0x4137f8
     end if
 end sub
 
