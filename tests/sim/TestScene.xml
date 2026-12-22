@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The real game scene with a fake clock, for whole-game simulations -->
+<component name="TestScene" extends="GameScene">
+  <interface>
+    <function name="playGame" />
+    <function name="frogSquash" />
+    <function name="deerHit" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/game/TestScene.brs" />
+</component>

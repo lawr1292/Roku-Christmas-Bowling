@@ -160,11 +160,11 @@ roku/                 the Roku app (zipped as-is)
   assets.json         (generated) index of every asset
   layout.json         (generated) original sprite positions per screen
 tests/
-  scoring_test.brs    off-device scoring tests
-  throw_test.brs      off-device aim / ball roll / knock-down tests
-  gags_test.brs       off-device gag scenario / elf activity tests
-  elfgags_test.brs    off-device gag animation script tests
-  critters_test.brs   off-device critter animation tests
+  run_tests.py        runs everything below
+  scoring_test.brs    scoring rules
+  throw_test.brs      aim sweep, knock-down tables, ball roll
+  gags_test.brs       gag roles, who gets scared, how elves fall
+  sim/                whole-game simulations (the real game code, a fake clock)
 tools/
   reverse/            disassembly helper + notes on the original's logic
   extract_assets.py   exe -> PNG/WAV
@@ -174,15 +174,17 @@ build/extracted/      (generated) untouched originals + raw CASTS/PARMS
 
 ## Tests
 
-The scoring logic is plain BrightScript, so it runs off-device with the
-[`brs`](https://github.com/sjbarag/brs) interpreter:
+Everything runs off-device with the [`brs`](https://github.com/sjbarag/brs)
+BrightScript interpreter:
 
 ```bash
 npm install -g brs
-cd tests
-brs ../roku/components/game/Scoring.brs scoring_test.brs
-brs ../roku/components/game/Throw.brs throw_test.brs
-brs ../roku/components/game/Throw.brs ../roku/components/game/Gags.brs gags_test.brs
-brs ../roku/components/game/ElfGags.brs elfgags_test.brs
-brs ../roku/components/game/Critters.brs critters_test.brs
+python3 tests/run_tests.py          # unit tests + whole-game simulations
+python3 tests/run_tests.py --unit   # unit tests only (seconds, no assets needed)
 ```
+
+The simulations need the assets built first (`tools/build.py --exe elfbowl.exe`)
+and take a few minutes. They play full games with the real game code: every
+gag scenario, a perfect game, an all-gutter game, the dodge, the frog squash
+and the deer, checking that each game finishes with a sane score, every
+knocked-down elf ends up lying down, and the expected sounds play.
