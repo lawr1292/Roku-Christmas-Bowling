@@ -1,5 +1,5 @@
 ' Off-device tests for roku/components/game/Throw.brs
-' Run:  cd tests && brs ../roku/components/game/Throw.brs throw_test.brs
+' Run:  python3 tests/run_tests.py --rules
 sub Main()
     m.fails = 0
     m.passes = 0

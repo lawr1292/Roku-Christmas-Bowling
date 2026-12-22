@@ -1,5 +1,5 @@
 ' Off-device tests for roku/components/game/Scoring.brs
-' Run:  npx brs roku/components/game/Scoring.brs tests/scoring_test.brs
+' Run:  python3 tests/run_tests.py --rules
 sub Main()
     m.fails = 0
     m.passes = 0

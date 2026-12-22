@@ -160,11 +160,12 @@ roku/                 the Roku app (zipped as-is)
   assets.json         (generated) index of every asset
   layout.json         (generated) original sprite positions per screen
 tests/
-  run_tests.py        runs everything below
-  scoring_test.brs    scoring rules
-  throw_test.brs      aim sweep, knock-down tables, ball roll
-  gags_test.brs       gag roles, who gets scared, how elves fall
+  run_tests.py        runs the tests
   sim/                whole-game simulations (the real game code, a fake clock)
+  rules/              detailed rule checks, run only when asked for:
+    scoring_test.brs    scoring rules
+    throw_test.brs      aim sweep, knock-down tables, ball roll
+    gags_test.brs       gag roles, who gets scared, how elves fall
 tools/
   reverse/            disassembly helper + notes on the original's logic
   extract_assets.py   exe -> PNG/WAV
@@ -179,12 +180,16 @@ BrightScript interpreter:
 
 ```bash
 npm install -g brs
-python3 tests/run_tests.py          # unit tests + whole-game simulations
-python3 tests/run_tests.py --unit   # unit tests only (seconds, no assets needed)
+python3 tests/run_tests.py           # whole-game simulations
+python3 tests/run_tests.py --rules   # the detailed rule checks, when asked for
 ```
 
-The simulations need the assets built first (`tools/build.py --exe elfbowl.exe`)
-and take a few minutes. They play full games with the real game code: every
+The simulations are the everyday check that the game works. They need the
+assets built first (`tools/build.py --exe elfbowl.exe`) and take a few minutes. They play full games with the real game code: every
 gag scenario, a perfect game, an all-gutter game, the dodge, the frog squash
 and the deer, checking that each game finishes with a sane score, every
 knocked-down elf ends up lying down, and the expected sounds play.
+
+The rule checks (`tests/rules/`) go through the scoring rules, the knock-down
+tables and the ball's path in detail. They take seconds and need no assets, but
+they're a separate suite, only run when you ask for it.
