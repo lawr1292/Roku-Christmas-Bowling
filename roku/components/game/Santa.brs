@@ -6,8 +6,8 @@
 '     up he switches to Santa2 and the ball leaves (0x417770); 800 ms after
 '     he stops, back to Santa1 (0x417748 -> 0x417734)
 '   reaction (0x4176bc), after the roll: if no elf is left standing he hops
-'     (anim 0, SantaJoy) with HoHoHo.wav; then (or straight away) 300 ms,
-'     and he walks back (anim 1, SantaWalkBack, 32 px down)
+'     (anim 0, SantaJoy, 4 hops) with HoHoHo.wav; then (or straight away) 300 ms,
+'     and he walks back (anim 1, SantaWalkBack, 6 x 32 px down)
 ' Ticks of 30 ms use the port's Timing().step, as the rest of the game.
 ' ---------------------------------------------------------------------------
 
@@ -20,10 +20,10 @@ function SantaMoves() as object
         throwAt: 60                            ' px risen when the ball leaves
         poseBackMs: 800
         reactGapMs: 300
-        ' anim 0: hop. [frame, dy, ms]
-        hop: [["SantaJoy", -5, 30], ["SantaJoy", -5, 30], ["SantaJoy", -5, 30], ["SantaJoy", -5, 30], ["SantaJoy", 5, 30], ["SantaJoy", 5, 30], ["SantaJoy", 5, 30], ["SantaJoy", 5, 30], ["SantaJoy", 0, 30]]
-        ' anim 1: walk back
-        walkBack: [["SantaWalkBack", 8, 30], ["SantaWalkBack", 8, 30], ["SantaWalkBack", 8, 30], ["SantaWalkBack", 8, 30], ["SantaWalkBack", 0, 140]]
+        ' anim 0: hop, played 4 times (its 0x407ad8 repeat count). [frame, dy, ms]
+        hop: repeatSteps([["SantaJoy", -5, 30], ["SantaJoy", -5, 30], ["SantaJoy", -5, 30], ["SantaJoy", -5, 30], ["SantaJoy", 5, 30], ["SantaJoy", 5, 30], ["SantaJoy", 5, 30], ["SantaJoy", 5, 30], ["SantaJoy", 0, 30]], 4)
+        ' anim 1: walk back, played 6 times
+        walkBack: repeatSteps([["SantaWalkBack", 8, 30], ["SantaWalkBack", 8, 30], ["SantaWalkBack", 8, 30], ["SantaWalkBack", 8, 30], ["SantaWalkBack", 0, 140]], 6)
     }
 end function
 
@@ -163,3 +163,14 @@ sub santaTick()
         end for
     end if
 end sub
+
+' An animation played `n` times over (the original's repeat count)
+function repeatSteps(steps as object, n as integer) as object
+    out = []
+    for k = 1 to n
+        for each s in steps
+            out.push(s)
+        end for
+    end for
+    return out
+end function

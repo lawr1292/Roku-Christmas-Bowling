@@ -127,7 +127,11 @@ Draw order is creation order:
 ## Animation scripts (setup, `0x418274`)
 
 - `0x406724(sprite, "bitmap")` adds a frame.
-- `0x407ad8(sprite, loop, size)` starts a new numbered animation.
+- `0x407ad8(sprite, repeats, size)` starts a new numbered animation that plays `repeats`
+  times (0 = for ever; `0x407e74`). Almost all are 1; the exceptions are Kalvin's escape
+  hops (anims 5 and 11: 6 times), Santa's hop (4 times) and walk back (6 times).
+- `0x407fdc(sprite, anim, callback)` plays it (a queue of up to 12 at `+0x118`; the
+  callback runs when it has played its repeats, then the next queued one starts).
 - `0x407b74(sprite, startFrame, repeats, frames, dx, dy, ms)` appends steps: `frames`
   consecutive frames from `startFrame`, `repeats` times, each held `ms` and moving the
   sprite by (dx, dy).
@@ -285,9 +289,9 @@ Santa's frames: 0 `Santa1`, 1 `Santa2`, 2 `SantaJoy`, 3 `SantaWalkBack`. Home sp
   (`0x417748`), 800 ms later frame 0 (`0x417734`).
 - **After the roll (`0x416b00`):** `[delay + 500 ms]` → `0x4128d4`: `0x4176bc`, then 1000 ms
   later the pinsetter (`0x415600`). `0x4176bc`: if no elf is standing (`0x412c30`, a strike or
-  spare), anim 0 (hop, frame 2: 4 × −5 px, 4 × +5 px, 30 ms each, then 30 ms) with
+  spare), anim 0 (hop, frame 2: 4 × −5 px, 4 × +5 px, 30 ms each, then 30 ms; 4 times) with
   `HoHoHo.wav`, then `0x4176a0`; otherwise straight to `0x4176a0`. `0x4176a0`: 300 ms →
-  `0x41768c`: anim 1 (walk back, frame 3: 4 × +8 px at 30 ms, then 140 ms).
+  `0x41768c`: anim 1 (walk back, frame 3: 4 × +8 px at 30 ms, then 140 ms; 6 times).
 
 → `Santa.brs`.
 
@@ -329,8 +333,8 @@ runs once at d%.
 - Frames: 0–2 `Kalvin Hop A/B/C`, 3–5 their RX, 6 `KalvinDead`, 7–9 `Bunny1–3`, 10–12 their
   RX. Animations 0–5 (frog) and 6–11 (bunny): hops of 7 steps (dy −10 −5 −2 0 +2 +5 +10,
   30 ms each, the landing held 800 or 1600 ms), 10 px per step (9 / 8 in anims 1 and 2):
-  0 = R R L R, 1 = R R(9), 2 = R R(8), 3 = L L R L, 4 = L L, 5 = one quick hop left 12 px a
-  step (the escape).
+  0 = R R L R, 1 = R R(9), 2 = R R(8), 3 = L L R L, 4 = L L, 5 = a quick hop left 12 px a
+  step, 6 times (the escape, off the lane).
 - `0x4163d4`: bird home and hidden, Kalvin home and hidden, "passed" = 1, bird-done = 0;
   check line y = Kalvin's y (310), "passed" line 10 px above; 2400–3400 ms later the first
   hop (`0x415ddc`); "passed" = 0.

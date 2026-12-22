@@ -329,7 +329,7 @@ end sub
 ' One preloaded SoundEffect per original sound we use
 sub buildSounds()
     m.sfx = {}
-    for each name in ["BowlDrop", "pins", "GutterBall", "rackpins", "RackPins2", "gameovr", "ElfScream", "ElvesLaugh", "HeySanta", "SlapAss", "whosyrdaddy", "ElliotFarted", "fart", "elfbaby", "fewer", "HeadPop", "bounce", "HoHoHo", "taunt1b", "gutterball2b", "taunt2b", "taunt3b"]
+    for each name in ["BowlDrop", "pins", "GutterBall", "rackpins", "RackPins2", "gameovr", "ElfScream", "ElvesLaugh", "HeySanta", "SlapAss", "whosyrdaddy", "ElliotFarted", "fart", "elfbaby", "fewer", "HeadPop", "bounce", "HoHoHo", "taunt1b", "gutterball2b", "taunt2b", "taunt3b", "frogcroak", "froguh", "birddie", "Hit"]
         info = soundInfo(name)
         if info <> invalid
             s = m.top.createChild("SoundEffect")

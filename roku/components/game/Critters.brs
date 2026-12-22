@@ -51,7 +51,8 @@ function KalvinAnims() as object
         anims.push(hops([[r, 8, 800], [r, 8, 1600]]))
         anims.push(hops([[l, -10, 800], [l, -10, 800], [r, 10, 800], [l, -10, 800]]))
         anims.push(hops([[l, -10, 800], [l, -10, 1600]]))
-        anims.push(hops([[l, -12, 30]]))
+        ' the escape: this one repeats 6 times (0x407ad8 count), off the lane
+        anims.push(hops([[l, -12, 30], [l, -12, 30], [l, -12, 30], [l, -12, 30], [l, -12, 30], [l, -12, 30]]))
     end for
     return anims
 end function
@@ -143,11 +144,12 @@ end sub
 ' 0x406970 / 0x406ac4: a straight flight. Progress runs 0-10000, `10000 /
 ' speedDiv` per tick of `tickMs`; past slowAt% it slows by 2/3 each tick (not
 ' under 100); `done` runs once progress reaches doneAt%.
-sub actorFly(a as object, x0 as float, y0 as float, x1 as float, y1 as float, tickMs as integer, speedDiv as integer, slowAt as integer, done as string, doneAt as integer)
-    tick = tickMs / 1000.0
+' o = { x0, y0, x1, y1, tickMs, speedDiv, slowAt, done, doneAt }
+sub actorFly(a as object, o as object)
+    tick = o.tickMs / 1000.0
     if tick < m.T.step then tick = m.T.step
-    a.fly = { x0: x0, y0: y0, x1: x1, y1: y1, tick: tick, p: 0, v: Int(10000 / speedDiv), slowAt: slowAt * 100, doneAt: doneAt * 100, done: done, next: nowSec() + tick }
-    actorPlace(a, x0, y0)
+    a.fly = { x0: o.x0, y0: o.y0, x1: o.x1, y1: o.y1, tick: tick, p: 0, v: Int(10000 / o.speedDiv), slowAt: o.slowAt * 100, doneAt: o.doneAt * 100, done: o.done, next: nowSec() + tick }
+    actorPlace(a, o.x0, o.y0)
 end sub
 
 sub critterLater(a as object, ms as integer, action as string)
@@ -178,7 +180,8 @@ sub actorTick(a as object, t as float)
     c = a.cycle
     if c <> invalid then actorFrame(a, c.first + (Int((t - c.t0) * 1000 / c.ms) mod c.count))
     f = a.fly
-    while f <> invalid and t >= f.next
+    while f <> invalid
+        if t < f.next then exit while
         f.next = f.next + f.tick
         f.p = f.p + f.v
         if f.p > 10000 then f.p = 10000
@@ -242,6 +245,8 @@ sub critterGameStart()
     m.deerPresent = false
     m.deerHit = false
     m.deerScored = false
+    m.kalvinY = m.kalvin.homeY
+    m.kalvinY2 = m.kalvinY - 10
 end sub
 
 ' ---------------------------------------------------------------------------
@@ -309,7 +314,7 @@ sub critterRun(a as object, action as string)
     else if action = "birdAway"
         kalvinReset()
         actorCycle(m.bird, 3, 3, 200)
-        actorFly(m.bird, m.bird.x, m.bird.y, m.bird.homeX, m.bird.homeY, 50, 30, 100, "", 100)
+        actorFly(m.bird, { x0: m.bird.x, y0: m.bird.y, x1: m.bird.homeX, y1: m.bird.homeY, tickMs: 50, speedDiv: 30, slowAt: 100, done: "", doneAt: 100 })
         playSound("birddie")
     ' --- deer ---
     else if action = "deerIn"
@@ -341,8 +346,12 @@ function critterBallStep(st as object) as boolean
     ' 0x412d2c: the deer looks away as the ball comes
     if m.deerPresent and not m.deerHit and st.y <= sp.deerHeadAwayY then actorFrame(m.deerHead, 0)
     ' 0x416288: Kalvin
-    if not m.kalvinPassed and not m.birdDone and st.y <= m.kalvinY
-        if m.kalvin.shown and ballOverlaps(m.kalvin, st)
+    kalvinLive = not m.kalvinPassed
+    if m.birdDone then kalvinLive = false
+    if kalvinLive and st.y <= m.kalvinY
+        hit = false
+        if m.kalvin.shown then hit = ballOverlaps(m.kalvin, st)
+        if hit
             if m.critterKind = 0 and Abs(m.kalvin.x - st.x) < sp.squashPx
                 ' squashed
                 actorStop(m.kalvin)
@@ -356,7 +365,9 @@ function critterBallStep(st as object) as boolean
     end if
     ' 0x417074 / 0x412cc8: into the left gutter from the far-left stop with
     ' the deer out: it gets hit (once)
-    if st.newGutter and st.gutter = -1 and m.deerPresent and not m.deerHit and m.aimState = 0
+    deerHittable = (st.newGutter and st.gutter = -1)
+    if not m.deerPresent or m.deerHit or m.aimState <> 0 then deerHittable = false
+    if deerHittable
         m.deerHit = true
         deerStruck(st)
         return true
@@ -367,13 +378,17 @@ end function
 ' The original's sprite hit test (0x406868): the opaque areas overlap
 function ballOverlaps(a as object, st as object) as boolean
     r1 = opaqueRect(a.stems[a.cur], a.x, a.y, 1.0)
-    ball = Ball_LeftSizes()[st.size]
-    r2 = opaqueRect(ball, st.x, st.y, 1.0)
+    sizes = Ball_LeftSizes()
+    k = Int(st.size)
+    if k < 0 then k = 0
+    if k > sizes.count() - 1 then k = sizes.count() - 1
+    r2 = opaqueRect(sizes[k], st.x, st.y, 1.0)
     if r1 = invalid or r2 = invalid then return false
     return r1[0] < r2[2] and r2[0] < r1[2] and r1[1] < r2[3] and r2[1] < r1[3]
 end function
 
-function opaqueRect(stem as string, cx as float, cy as float, scale as float) as dynamic
+function opaqueRect(stem as dynamic, cx as dynamic, cy as dynamic, scale as dynamic) as dynamic
+    if stem = invalid then return invalid
     info = m.assets.images[stem]
     if info = invalid then return invalid
     x0 = cx - info.w * scale / 2
@@ -395,7 +410,7 @@ sub critterRollEnd()
         actorHome(m.bird)
         actorShow(m.bird, true)
         actorCycle(m.bird, 0, 3, 200)
-        actorFly(m.bird, m.bird.homeX, m.bird.homeY, m.kalvin.x, m.kalvin.y - 10, 20, 30, 80, "birdLanded", 100)
+        actorFly(m.bird, { x0: m.bird.homeX, y0: m.bird.homeY, x1: m.kalvin.x, y1: m.kalvin.y - 10, tickMs: 20, speedDiv: 30, slowAt: 80, done: "birdLanded", doneAt: 100 })
         playSound("birddie")
     end if
     m.birdDone = true
