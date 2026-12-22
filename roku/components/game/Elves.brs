@@ -152,7 +152,9 @@ sub elfReset(i as integer, visible as boolean)
     m.elfState[i] = newElfState()
     for each e in [m.leftElves[i], m.rightElves[i]]
         e.g.translation = [0, 0]
-        e.g.clippingRect = [0, 0, 0, 0]
+        ' no clipping: a box far bigger than the screen (a 0x0 box hides
+        ' everything on a real Roku)
+        e.g.clippingRect = [-4000, -4000, 8000, 8000]
         e.g.visible = visible
         setLayerFrame(e.body, 0)
         setLayerFrame(e.head, 0)
