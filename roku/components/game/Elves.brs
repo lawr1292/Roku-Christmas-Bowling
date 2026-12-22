@@ -24,7 +24,7 @@ end function
 function ElfPreload() as object
     return {
         body: [0, 4, 6, 7, 8, 9, 10, 11, 12, 13]
-        head: [0, 1, 2, 8]
+        head: [0, 1, 2]
         arms: [0, 2, 3, 6, 7]
     }
 end function
@@ -102,6 +102,9 @@ function addElf(parent as object, x as float, feetY as float, scale as float) as
     e = { g: g, x: x, cy: cy, scale: scale }
     e.body = makeElfLayer(g, frames.body, pre.body, x, cy, scale)
     e.head = makeElfLayer(g, frames.head, pre.head, x, cy, scale)
+    ' talking: the original draws a small open mouth over the face
+    e.mouth = addSprite(g, "Elf0_Talk", x, cy, scale)
+    e.mouth.visible = false
     e.arms = makeElfLayer(g, frames.arms, pre.arms, x, cy, scale)
     e.rodDownY = cy - mach.rodAboveHead * scale
     e.rodUpY = e.rodDownY - mach.rodTravel * scale
@@ -162,6 +165,7 @@ sub elfReset(i as integer, visible as boolean)
         e.body.g.visible = true
         e.head.g.visible = true
         e.arms.g.visible = true
+        e.mouth.visible = false
     end for
     ' a headless elf stays headless until the next fresh rack
     if m.headless[i] then elfCycle(i, "head", 4, 2, GagTimes().neckMs)
@@ -181,6 +185,7 @@ sub elfStartFall(i as integer, vx as integer, delayMs as integer)
     st.scripts = {}
     st.cycles = {}
     st.talk = invalid
+    elfMouth(i, false)
     gagForget(i)
     ' one of the four flying poses: fly or fall back, plain or mirrored
     pose = 6

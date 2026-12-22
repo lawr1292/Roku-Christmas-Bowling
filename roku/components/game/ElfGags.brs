@@ -4,7 +4,7 @@
 ' the activity Gag_Activity gave it:
 '   2  holds up a sign (frames flip every 400 ms)
 '   3  "Hey Santa!": all turn round and slap their backsides
-'   4  "Baby": all dance; the front elf sings
+'   4  "Baby": all dance; the front elf sings every second dance
 '   5  "Fewer": the front elf says it over and over, the others mouth along
 '   6  the special elf: when the rods let go, its head goes up with them
 '   7  the front elf farts; the others laugh and hold their noses
@@ -102,7 +102,14 @@ sub elfStopTalk(i as integer)
     st = m.elfState[i]
     if st.talk = invalid then return
     st.talk = invalid
-    if m.leftElves[i].head.cur = 8 then elfFrame(i, "head", 0)
+    elfMouth(i, false)
+end sub
+
+' The open mouth, only over the plain face
+sub elfMouth(i as integer, open as boolean)
+    show = open and m.leftElves[i].head.cur = 0 and m.leftElves[i].head.g.visible
+    m.leftElves[i].mouth.visible = show
+    m.rightElves[i].mouth.visible = show
 end sub
 
 ' Runs a [frame, dx, dy, ms] script on one layer; `done` runs when it ends
@@ -198,6 +205,10 @@ sub runGag(i as integer, action as string)
             elfTalk(i, 0, -1)
             gagLater(i, 1000, "shush")
         end if
+        elfScript(i, "body", sc.dance, "")
+        elfScript(i, "arms", sc.danceArms, "babyDance")
+    else if action = "babyDance"
+        ' 0x413de4: one more dance without the song, then 0x413e40 again
         elfScript(i, "body", sc.dance, "")
         elfScript(i, "arms", sc.danceArms, "baby")
     else if action = "shush"
@@ -372,10 +383,8 @@ sub gagsTick()
         if st.talk <> invalid
             if st.talk.until > 0 and t >= st.talk.until
                 elfStopTalk(i)
-            else if Int((t - st.talk.t0) * 1000 / st.talk.ms) mod 2 = 1
-                elfFrame(i, "head", 8)
             else
-                elfFrame(i, "head", 0)
+                elfMouth(i, Int((t - st.talk.t0) * 1000 / st.talk.ms) mod 2 = 1)
             end if
         end if
     end for

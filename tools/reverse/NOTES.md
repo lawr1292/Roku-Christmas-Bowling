@@ -158,7 +158,11 @@ views); `0x412f18` cycles arm frames; `0x407820` shows or hides a sprite.
 ## Elf behaviour
 
 **Scenarios (`0x414890`, `0x41490c`):** at game start the 10 scenarios are shuffled, one
-per frame (`[0x460704]`). Every time the rack is set (`0x415d7c`), the frame's scenario hands
+per frame (`[0x460704]`): the table is filled with -1, then for s = 0..9 a slot is picked
+with `rand() % 10` until a free one turns up, and s goes there. So every game has each
+scenario exactly once. Game start (`0x4181a8`) goes straight to `0x417fc4` (rack roles via
+`0x415d7c`) with no set-down, so frame 1 never sees the rods let go: scenario 9 on frame 1
+gives no head-pop in the original either. Every time the rack is set (`0x415d7c`), the frame's scenario hands
 out roles:
 
 | Scenario | Roles |
@@ -240,7 +244,8 @@ Helpers:
 - `0x407858(sprite, ms, first, count)` cycles `count` frames from `first` every `ms`
   (`0x412f18` for arms, `0x412ec8` for heads).
 - `0x41353c(elf, anim, cb)` body animation; `0x4135ac(elf, anim, cb)` arms animation.
-- Talking: `0x407774(head, ms)` / `0x40d100` (play a voice then talk) set `[+0x1cc]` = ms
+- Talking (the `Elf0 Talk` cast is a small open mouth drawn over the face, not a whole
+  head): `0x407774(head, ms)` / `0x40d100` (play a voice then talk) set `[+0x1cc]` = ms
   (0 → 160) and start `0x4076e8`, which flips `[+0x3c]` between 0 and 1 every ms, using
   the frame's talking twin (`Elf0` ↔ `Elf0 Talk`). `0x40779c` stops it.
 
@@ -248,7 +253,7 @@ Helpers:
 | --- | --- | --- |
 | 2 sign | `0x4137d0` | arms cycle `Sign1a/1b`, `2a/2b` or `3/3b` (8 + 2·gagType) every 400 ms |
 | 3 Hey Santa | `0x413b4c` → `0x413af4` → `0x413a8c` → `0x413a48` → `0x413a04` → `0x4138f8` → `0x4138a0` → back to `0x413a48` | elf 9 says HeySanta; after 1000 ms all turn round (head 3, body 2); 700 ms later a shared deadline is set 3000–4500 ms ahead, slap counter = 0, arms 14; 700 ms: body 3; then slaps (arms 14 / 0, 150 ms each) every 1000–1600 ms. Each slap plays SlapAss, or WhosyrDaddy once the deadline has passed (deadline then reset). Elf 9 plays ElvesLaugh on the first slap |
-| 4 baby | `0x413e40`, loop `0x413de4` | elf 9 sings ElfBaby; the others mouth along for 1000 ms (`0x413e18` stops it). All dance: body anim 5 + arms anim 0 (2000 ms), then again |
+| 4 baby | `0x413e40` ↔ `0x413de4` | elf 9 sings ElfBaby every second dance (every 4 s); the others mouth along for 1000 ms (`0x413e18` stops it). All dance: body anim 5 + arms anim 0 (2000 ms), then again |
 | 5 fewer | `0x413f20` / `0x413ee4` | elf 9 says Fewer every 2300 ms; elves 0–8 not holding a sign mouth along for 1850 ms, stop, again 100 ms later |
 | 7 fart | `0x413d64` → `0x413d20` → `0x413d08`; others `0x413dca` → `0x413ca0` → `0x413c1c` → `0x413bd8` → `0x413bac` | fart elf (`0x4606dc` = 9): fart.wav, head 7; 450 ms: head 2 + body anim 6 (hop); 1000 ms: head 6 (blush). Others: 1200 ms; the partner (`0x4606e0`) says ElliotFarted; 1000 ms: partner laughs (ElvesLaugh), the rest talk at 100 ms; 560 ms: stop; 250–1450 ms: arms 15 (hold nose) |
 | 6 special | `0x415a68` → 450 ms → `0x415a40` → 400 ms → `0x4158d8` | see below |
