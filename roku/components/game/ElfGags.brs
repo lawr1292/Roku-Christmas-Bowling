@@ -82,7 +82,7 @@ end sub
 ' Plays a voice with this elf's mouth moving until it ends
 sub elfSpeak(i as integer, name as string, talkMs as integer)
     playSound(name)
-    info = m.assets.sounds[name]
+    info = soundInfo(name)
     lenMs = 1000
     if info <> invalid and info.ms <> invalid then lenMs = info.ms
     elfTalk(i, talkMs, lenMs)

@@ -96,6 +96,12 @@ sub init()
         showError("Assets missing - run tools/build.py --exe elfbowl.exe")
         return
     end if
+    ' JSON objects on the Roku are case-sensitive: look sounds up by
+    ' lower-case name (the exe mixes "ElfScream" and "elfscream")
+    m.soundIndex = {}
+    for each k in m.assets.sounds
+        m.soundIndex[LCase(k)] = m.assets.sounds[k]
+    end for
     m.L = layout.game
     m.lane = Lane()
     m.T = Timing()
@@ -340,7 +346,7 @@ end sub
 sub buildSounds()
     m.sfx = {}
     for each name in ["BowlDrop", "pins", "GutterBall", "rackpins", "RackPins2", "gameovr", "ElfScream", "ElvesLaugh", "HeySanta", "SlapAss", "whosyrdaddy", "ElliotFarted", "fart", "elfbaby", "fewer", "HeadPop", "bounce"]
-        info = m.assets.sounds[name]
+        info = soundInfo(name)
         if info <> invalid
             s = m.top.createChild("SoundEffect")
             if s <> invalid
@@ -350,6 +356,10 @@ sub buildSounds()
         end if
     end for
 end sub
+
+function soundInfo(name as string) as dynamic
+    return m.soundIndex[LCase(name)]
+end function
 
 sub playSound(name as string)
     if m.soundLog <> invalid then m.soundLog.push(name)   ' tests
@@ -426,6 +436,8 @@ end sub
 sub setupRack()
     m.firstBall = (m.game.ball = 0)
     scenario = m.scenarios[m.game.frame]
+    ' testing: launch with ?gag=N to get scenario N every frame
+    if m.top.forceGag >= 0 and m.top.forceGag <= 9 then scenario = m.top.forceGag
     m.roles = Gag_Roles(scenario, Rnd(2) - 1, Rnd(2) - 1, Rnd(3) - 1)
     for i = 0 to 9
         st = m.elfState[i]

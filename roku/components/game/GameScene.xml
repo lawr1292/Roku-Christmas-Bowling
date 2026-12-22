@@ -9,6 +9,9 @@
     *    start a new game
 -->
 <component name="GameScene" extends="Scene">
+  <interface>
+    <field id="forceGag" type="integer" value="-1" />
+  </interface>
   <script type="text/brightscript" uri="pkg:/components/game/Scoring.brs" />
   <script type="text/brightscript" uri="pkg:/components/game/Throw.brs" />
   <script type="text/brightscript" uri="pkg:/components/game/Gags.brs" />

@@ -10,7 +10,9 @@ sub Main(args as dynamic)
     screen = CreateObject("roSGScreen")
     port = CreateObject("roMessagePort")
     screen.setMessagePort(port)
-    screen.CreateScene(sceneName)
+    scene = screen.CreateScene(sceneName)
+    ' testing: ?gag=N plays gag scenario N every frame (9 = the head-pop)
+    if args <> invalid and args.gag <> invalid and sceneName = "GameScene" then scene.forceGag = Val(args.gag)
     screen.show()
 
     while true
