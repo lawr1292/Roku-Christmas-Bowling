@@ -329,9 +329,12 @@ def main(argv=None):
                                               stem in KEY_FORCE)
                 with open(os.path.join(img_dir, out_stem + ".png"), "wb") as fh:
                     fh.write(png)
+                # opaque area, for the original's sprite hit tests
+                bbox = Image.open(io.BytesIO(png)).convert("RGBA").getchannel("A").getbbox()
                 manifest["images"][out_stem] = {
                     "file": "pkg:/images/game/%s.png" % out_stem,
                     "original": f["name"], "w": size[0], "h": size[1],
+                    "bbox": list(bbox) if bbox else [0, 0, size[0], size[1]],
                     "transparent": keyed, "mirrored": mirror,
                     "quarter_copy": f["quarter_copy"], "percent_flag": f["percent_flag"],
                 }

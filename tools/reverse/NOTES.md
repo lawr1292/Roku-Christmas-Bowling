@@ -311,8 +311,63 @@ mouthing-along (`0x407774(head, 0)`) uses the default 160 ms.
 
 → `ElfGags.brs` (`taunt*`).
 
+## Critters (phase 4c)
+
+All in the left view, created after `LeftSceneTop` and before `LeftBall04` (the front ball)
+and `Santa`: `Deer`, `DeerHead` (linked to the deer at `+0xcc`, so it moves with it),
+`DeerBall`, `Turd00`–`02`, `Kalvin`, `Bird`. Home spots (layout, all off the left edge):
+Kalvin (−32, 310), Bird (−40, 140), Deer/DeerHead (−45, 240), DeerBall (−50, 240),
+turds (−50/−50/−70, 240).
+
+Sprite engine helpers: `0x406c00` home spot; `0x408908`/`0x408924` show/hide;
+`0x40806c`+`0x407834` stop the animation and its timers; `0x406868` hit test (opaque
+areas overlap); `0x406970` straight flight, ticked by `0x406ac4`: progress 0–10000 grows by
+10000/a per tick of t ms, from b% on it slows to ×2/3 per tick (not under 100), the callback
+runs once at d%.
+
+**Kalvin** (`[0x460748]` kind: scenario 2 → 0 frog, 8 → 1 bunny; first ball only):
+- Frames: 0–2 `Kalvin Hop A/B/C`, 3–5 their RX, 6 `KalvinDead`, 7–9 `Bunny1–3`, 10–12 their
+  RX. Animations 0–5 (frog) and 6–11 (bunny): hops of 7 steps (dy −10 −5 −2 0 +2 +5 +10,
+  30 ms each, the landing held 800 or 1600 ms), 10 px per step (9 / 8 in anims 1 and 2):
+  0 = R R L R, 1 = R R(9), 2 = R R(8), 3 = L L R L, 4 = L L, 5 = one quick hop left 12 px a
+  step (the escape).
+- `0x4163d4`: bird home and hidden, Kalvin home and hidden, "passed" = 1, bird-done = 0;
+  check line y = Kalvin's y (310), "passed" line 10 px above; 2400–3400 ms later the first
+  hop (`0x415ddc`); "passed" = 0.
+- `0x415ddc`: shown; x < 160 → anim base + rand 0–2, else base + 3 + rand 0–1; the frog
+  croaks (`FrogCroak.wav`). When it ends, 100 ms → `0x415eb0`: the bunny drops the next turd
+  (random frame 0–2) at its spot if |x − 160| < 60 and fewer than 3 are out; next hop.
+  Turds stay for the rest of the game.
+- Each left ball step (`0x416288`), while not passed and bird-done = 0: once the ball's
+  y ≤ 310, if it overlaps Kalvin: the frog with |Δx| < 10 is squashed (frame 6,
+  `FrogUh.wav`); anything else → `0x4160f4` at once. Ball y ≤ 300 → passed.
+- `0x4160f4` (end of the roll, or that hit): if Kalvin is out and bird-done = 0: not dead →
+  anim base + 5, frog croak; dead → the bird from home, frames 0–2 every 200 ms, flies to
+  (Kalvin x, y − 10) (tick 20 ms, a 30, slows from 80%, callback at 100%) with
+  `BirdDie.wav`. Then bird-done = 1. On landing (`0x4160c0`): frame 2, 200 ms, frame 2, 200
+  ms, then (`0x415fc8`) Kalvin is hidden and the bird flies home with it (frames 3–5
+  `BirdFrog1–3`, tick 50 ms, a 30, no slowing) with `BirdDie.wav` again.
+
+**Deer:**
+- Game start (`0x412e08`): home, head frame 0, `[0x4606ac]` = 1–5 (random), out/hit = 0.
+- Each set-down (`0x418008`), if the frame index ≥ `[0x4606ac]` and it isn't out
+  (`0x412d90`): home, shown, anim 0 (frames 0–2 × 8, +4 px, 100 ms each: 96 px in 2.4 s),
+  head frame 0; 400 ms later (`0x412d5c`) out = 1 and the head looks (frame 1,
+  `DeerHeadLook`).
+- The head turns away (frame 0) when the ball passes y 330 and when the rods grab; it looks
+  again at Santa's reaction and after the lift.
+- Hit (`0x417074` → `0x412cc8`): the ball enters the left gutter, the deer is out and not
+  yet hit, and the aim stop was 0 (far left). `0x416fac`: the balls are hidden, `DeerBall`
+  (frames `Ball50`, `Ball40`, `Ball30`, `Ball30Snow`) appears at the ball, `BowlDrop.wav`,
+  anim 0 (8 steps of 40 ms up and back, −72 px) → `0x416f5c`: elves unscared, head hidden,
+  deer anim 1 (`DeerFall` 1000 ms, `DeerDead`), `hit.wav`, ball anim 1 (10 steps down into
+  the snow, +80 px) → 1500 ms → `0x416f10`: the ball is scored (0 pins) and `0x4160f4`; 500
+  ms → Santa's reaction. No pins/gutter sound and no taunt that ball. The dead deer stays for
+  the rest of the game.
+
+→ `Critters.brs`.
+
 ## Still to decode
 
-- **4c:**
-  - the critter scenes (`0x4163d4`; deer `0x416f5c`, frog `0x415ddc`/`0x416288`, bird
-    `0x415fc8`/`0x4160f4`)
+Nothing for phase 4.
+

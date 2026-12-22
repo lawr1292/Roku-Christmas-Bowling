@@ -236,6 +236,7 @@ sub buildLeftView()
     addLaid(v, "LeftSceneTopL", "LeftSceneTop")
     addLaid(v, "LeftSceneTopR", "LeftSceneTopRX")
 
+    critterBuild(v)
     santaBuild(v)
 end sub
 
@@ -392,6 +393,7 @@ sub newGame(numPlayers as integer)
     ' a fresh shuffle of the 10 per-frame gag scenarios
     m.scenarios = Gag_ShuffleScenarios()
     resetGags()
+    critterGameStart()
     resetElfStates()
     for i = 0 to 9
         elfReset(i, true)
@@ -421,6 +423,8 @@ sub setupRack()
     ' testing: launch with ?gag=N to get scenario N every frame
     if m.top.forceGag >= 0 and m.top.forceGag <= 9 then scenario = m.top.forceGag
     m.roles = Gag_Roles(scenario, Rnd(2) - 1, Rnd(2) - 1, Rnd(3) - 1)
+    ' the frog or bunny scene (0x41490c -> 0x4163d4), first ball only
+    if m.firstBall and m.roles.critter >= 0 then critterStart(m.roles.critter)
     for i = 0 to 9
         st = m.elfState[i]
         st.activity = Gag_Activity(m.roles, i, Rnd(100) - 1)
@@ -511,6 +515,7 @@ end sub
 
 sub onTick()
     elvesTick()
+    crittersTick()
     santaTick()
     tauntTick()
     t = stateTime()
@@ -527,20 +532,30 @@ sub onTick()
         end if
     else if m.state = "roll"
         n = Int(t / m.T.ballStep)
-        while m.rollShown < n and m.rollShown < m.roll.count() - 1
+        while m.rollShown < n and m.rollShown < m.roll.count() - 1 and m.state = "roll"
             m.rollShown = m.rollShown + 1
             showRollStep(m.roll[m.rollShown])
         end while
-        if n >= m.roll.count() then endRoll()
+        if m.state = "roll" and n >= m.roll.count() then endRoll()
+    else if m.state = "deer"
+        ' the ball hit the deer (Critters.brs); 0x416f10 scores the ball
+        if m.deerScored
+            scoreRoll()
+            critterRollEnd()
+            m.tauntDelay = 0
+            enterState("deerSettle")
+        end if
+    else if m.state = "deerSettle"
+        if t >= 0.5
+            deerLook(true)
+            santaReact(fallenTotal() = 10)
+            enterState("react")
+        end if
     else if m.state = "settle"
         ' 200ms after the roll, standing elves stop being scared
-        if t >= 0.2 and not m.unscared
-            m.unscared = true
-            for i = 0 to 9
-                if m.standing[i] then elfStopScared(i)
-            end for
-        end if
+        if t >= 0.2 and not m.unscared then elvesUnscare()
         if t >= m.T.settle + m.tauntDelay
+            deerLook(true)
             santaReact(fallenTotal() = 10)
             enterState("react")
         end if
@@ -548,14 +563,20 @@ sub onTick()
         if t >= m.T.react then startLift()
     else if m.state = "rodsDown"
         moved = moveRods(t, m.liftSet, true)
-        if moved then enterState("rodsHold")
+        if moved
+            deerLook(false)   ' 0x41553c
+            enterState("rodsHold")
+        end if
     else if m.state = "rodsHold"
         if t >= m.T.liftPause
             playSound("rackpins")
             enterState("rodsUp")
         end if
     else if m.state = "rodsUp"
-        if liftElves(t, m.liftSet, true) then startSweep()
+        if liftElves(t, m.liftSet, true)
+            deerLook(true)    ' 0x415328
+            startSweep()
+        end if
     else if m.state = "rakeDown"
         if moveRake(t, true) then enterState("rakeHold")
     else if m.state = "rakeHold"
@@ -583,6 +604,10 @@ sub showRollStep(st as object)
     if st.newGutter then playSound("BowlDrop")
     if st.gutter <> 0 then m.gutterSeen = true
     if st.y <= 330 then ballApproaching()
+    if critterBallStep(st)
+        enterState("deer")
+        return
+    end if
     showBall(m.ballL, st.size, st.x, st.y)
     layer = 4
     if st.rightOn
@@ -695,10 +720,20 @@ end sub
 
 sub endRoll()
     hideBalls()
+    if m.fallen > 0 then playSound("pins") else playSound("GutterBall")
+    scoreRoll()
+    ' Kalvin hops off, or the bird comes for a squashed frog (0x4160f4)
+    critterRollEnd()
+    ' an elf may taunt after the second ball (0x4124f8)
+    m.tauntDelay = tauntAfterRoll() / 1000.0
+    enterState("settle")
+end sub
+
+' The ball's pins go on the scoreboard (0x412c60)
+sub scoreRoll()
     for i = 0 to 9
         if m.falls[i] then knockDown(i)
     end for
-    if m.fallen > 0 then playSound("pins") else playSound("GutterBall")
     result = Bowling_Roll(m.game, m.fallen)
     ' all ten in one ball can only happen from a full rack: a strike
     result.strike = (m.fallen = 10)
@@ -709,9 +744,14 @@ sub endRoll()
         refreshScoreboard(m.bowler, m.bowlFrame)
     end if
     refreshBallMarkers()
-    ' an elf may taunt after the second ball (0x4124f8)
-    m.tauntDelay = tauntAfterRoll() / 1000.0
-    enterState("settle")
+end sub
+
+' Standing elves stop being scared (0x414570 / 0x414510)
+sub elvesUnscare()
+    m.unscared = true
+    for i = 0 to 9
+        if m.standing[i] then elfStopScared(i)
+    end for
 end sub
 
 ' Elves down right now (the original's 0x412c30 counts those standing)
@@ -827,7 +867,9 @@ sub afterSweep()
             m.headless[i] = false
         end for
     end if
-    ' the next ball: Santa back home and walking up (0x418008 -> 0x4178c4)
+    ' the next ball (0x418008): the deer may come out, Santa back home and
+    ' walking up (0x4178c4)
+    critterSetDown()
     santaNextBall()
     enterState("preSetDown")
 end sub

@@ -18,7 +18,7 @@ written in BrightScript + SceneGraph and built around the game's original art an
 | 3 | Aim sweep, throw, ball roll, knock-down, pinsetter and sweeper, all taken from the original's code | ✅ |
 | 4a | Elves fly and get knocked out, scared reactions, the dodge, smoking, fidgeting, rake wipes them into the pit | ✅ |
 | 4b | The 10 per-frame gag scenarios with voices (Hey Santa, the fart gag, the rear slap, the head-pop…) | ✅ |
-| 4c | Santa's walk, hop and HoHoHo, the elf taunts ✅; critter scenes (deer, frog, bird) ⏳ | ⏳ |
+| 4c | Santa's walk, hop and HoHoHo, the elf taunts, the critters (frog, bunny, bird, deer) | ✅ |
 | 5 | Scoring, title screen, menus | ⏳ |
 | 6 | Multiplayer (see below) | ⏳ |
 
@@ -164,6 +164,7 @@ tests/
   throw_test.brs      off-device aim / ball roll / knock-down tests
   gags_test.brs       off-device gag scenario / elf activity tests
   elfgags_test.brs    off-device gag animation script tests
+  critters_test.brs   off-device critter animation tests
 tools/
   reverse/            disassembly helper + notes on the original's logic
   extract_assets.py   exe -> PNG/WAV
@@ -183,4 +184,5 @@ brs ../roku/components/game/Scoring.brs scoring_test.brs
 brs ../roku/components/game/Throw.brs throw_test.brs
 brs ../roku/components/game/Throw.brs ../roku/components/game/Gags.brs gags_test.brs
 brs ../roku/components/game/ElfGags.brs elfgags_test.brs
+brs ../roku/components/game/Critters.brs critters_test.brs
 ```
